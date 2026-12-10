@@ -1,4 +1,4 @@
-# PXE Fleet 管理控制台 0.3.1
+# PXE Fleet 管理控制台 0.3.2
 
 面向隔离的硬件实验网。Python 3 标准库 + SQLite + 原生 HTML/CSS/JS；管理端需要 root（运行 live-build），无 Node/npm 或 Python pip 运行依赖。现有 DHCP/TFTP/Nginx 不需重建。
 
@@ -78,3 +78,13 @@ install.sh 和 upgrade.sh 均自动复制对应包至 /opt/pxe-console/packages/
 镜像内暴露真实命令 storcli2；若另外提供传统 StorCLI 包，则也暴露 storcli64 或 storcli。Agent 自动检测并避免同一个二进制重复采集。
 厂商本次发布说明只列出 Avenger 9600 系列及 Avenger2 9700 系列等控制器，并未列出 MegaRAID 9560。若需 9560，另行提供支持该控制器的传统 StorCLI 软件包，两者可以同时纳入构建（以厂商包文件不冲突为前提）。实际控制器识别须实机验证。
 升级后新构建镜像才包含新增工具，既有镜像不变。本次验证 DEB 元数据、ELF 架构及复制流程，未运行厂商二进制或实际构建镜像。
+
+## v0.3.2 同时内置传统 StorCLI 与 StorCLI2
+
+新增用户提供的 MR 7.38 传统 StorCLI 007.3811.0000；原 StorCLI2 08.018.000.0014 保留。
+两套工具默认安装，分别位于 /opt/MegaRAID/storcli/ 与 /opt/MegaRAID/storcli2/，命令为 storcli64、storcli2，Agent 分别执行只读查询。
+- amd64: 厂商原始 storcli_007.3811.0000_all.deb 的 Architecture 字段为 all，但 ELF 实际为 x86-64。
+- arm64: storcli64_007.3811.0000_arm64.deb 的 ELF 为 AArch64。
+- 新增 ELF 校验，不允许只凭 all 标签将 x86 包放入 ARM 镜像。构建界面、升级复制、构建脚本均进行校验。
+- 两套命令和安装包均需通过最终镜像校验。升级保留已有自定义包、数据库、令牌和镜像。旧镜像不变，需新建版本。
+- 已检查四个 DEB 的元数据、ELF、安装目录及维护脚本互不覆盖；实际 Debian Live 构建与物理 RAID 卡识别未验证。

@@ -7,7 +7,7 @@ for arch in amd64 arm64; do
     install -d -m 755 "$DEST/packages/$arch"
     shopt -s nullglob
     for deb in "$SRC/packages/$arch/"*.deb; do
-        [[ "$(dpkg-deb -f "$deb" Architecture)" == "$arch" ]] || exit 1
+        python3 "$SRC/validate_storcli.py" "$deb" "$arch"
         pkg=$(dpkg-deb -f "$deb" Package)
         existing=0
         for old in "$DEST/packages/$arch/"*.deb; do

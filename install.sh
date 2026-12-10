@@ -11,7 +11,7 @@ apt-get update
 apt-get install -y live-build debootstrap openssh-client python3 nginx qemu-user-static binfmt-support squashfs-tools
 install -d -m 700 /etc/pxe-console /var/lib/pxe-console
 install -d /opt/pxe-console /var/www/html/live /root/live/managed
-cp -a "$SRC"/{server.py,build-image.sh,package_manifest.py,base-packages.txt,static,agent} /opt/pxe-console/
+cp -a "$SRC"/{server.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} /opt/pxe-console/
 bash "$SRC/install-vendor-packages.sh" "$SRC" /opt/pxe-console
 chmod +x /opt/pxe-console/build-image.sh
 umask 077

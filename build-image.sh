@@ -24,18 +24,19 @@ mkdir -p config/packages.chroot
 shopt -s nullglob
 DEBS=("$BASE/packages/$ARCH/"*.deb)
 storcli_found=0
+storcli2_found=0
 for deb in "${DEBS[@]}"; do
     debarch=$(dpkg-deb -f "$deb" Architecture)
     pkg=$(dpkg-deb -f "$deb" Package)
     [[ "$debarch" == "$ARCH" || "$debarch" == all ]] || { echo "错误：$deb 架构 $debarch 不匹配 $ARCH"; exit 1; }
     if [[ "${pkg,,}" == *storcli* ]]; then
-        [[ "$debarch" == "$ARCH" ]] || { echo "StorCLI 必须是 $ARCH 原生架构包"; exit 1; }
-        storcli_found=1
+        python3 "$BASE/validate_storcli.py" "$deb" "$ARCH"
+        if [[ "${pkg,,}" == storcli2* ]]; then storcli2_found=1; else storcli_found=1; fi
     fi
     printf '%s\n' "$pkg" >> local-packages.txt
     cp -v "$deb" config/packages.chroot/
 done
-(( storcli_found )) || { echo "错误：请将 $ARCH 的 StorCLI DEB 放入 $BASE/packages/$ARCH/"; exit 1; }
+(( storcli_found && storcli2_found )) || { echo "错误：缺少 $ARCH 的 StorCLI 或 StorCLI2 DEB"; exit 1; }
 shopt -u nullglob
 printf 'ipmi_devintf\nipmi_si\n' > config/includes.chroot/etc/modules-load.d/ipmi.conf
 # systemd-networkd matches all physical Ethernet interfaces, including eth* and en*.
@@ -105,7 +106,8 @@ cp binary/live/initrd.img-* "$STAGE/initrd.img"
 cp binary/live/filesystem.squashfs "$STAGE/"
 python3 "$BASE/package_manifest.py" "$STAGE/filesystem.squashfs" "$BASE/base-packages.txt" "$PKGFILE" local-packages.txt "$ARCH" > "$STAGE/packages.json"
 unsquashfs -l "$STAGE/filesystem.squashfs" > image-files.txt
-grep -Eq '/usr/local/bin/(storcli64|storcli|storcli2)$' image-files.txt
+grep -Eq '/usr/local/bin/(storcli64|storcli)$' image-files.txt
+grep -q '/usr/local/bin/storcli2$' image-files.txt
 grep -q '/usr/bin/python3$' image-files.txt
 grep -q '/usr/bin/ipmitool$' image-files.txt || grep -q '/usr/sbin/ipmitool$' image-files.txt
 (cd "$STAGE"; sha256sum vmlinuz initrd.img filesystem.squashfs > SHA256SUMS)

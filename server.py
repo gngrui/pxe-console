@@ -2,6 +2,7 @@
 import os,json,sqlite3,time,threading,subprocess,secrets,hmac,re,ipaddress,pty,select,signal,hashlib,shutil
 from pathlib import Path
 from package_manifest import manifest,read_status
+from validate_storcli import validate as validate_vendor
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlsplit,parse_qs
 BASE=Path(__file__).resolve().parent
@@ -111,8 +112,9 @@ class Handler(BaseHTTPRequestHandler):
                     for f in sorted((BASE/'packages'/a).glob('*.deb')):
                         try:
                             name,arch,version=[subprocess.check_output(['dpkg-deb','-f',str(f),k],text=True,timeout=8).strip() for k in ('Package','Architecture','Version')]
-                            local[a].append({'name':name,'arch':arch,'version':version,'file':f.name,'valid':arch in (a,'all')})
-                        except (OSError,subprocess.SubprocessError): local[a].append({'file':f.name,'valid':False})
+                            validate_vendor(f,a)
+                            local[a].append({'name':name,'arch':arch,'version':version,'file':f.name,'valid':True})
+                        except (OSError,ValueError,subprocess.SubprocessError): local[a].append({'file':f.name,'valid':False})
                 return self.send({'base':(BASE/'base-packages.txt').read_text().split(),'local':local})
             if path=='/api/image-packages' and not post:
                 a=q['arch'][0];v=slug(q['version'][0]);p=WEB/'live'/archdir(a)/'versions'/v
