@@ -40,8 +40,12 @@ echo "$VERSION" > config/includes.chroot/etc/pxe-image-version
 cat > config/hooks/live/0100-pxe.hook.chroot <<'HOOK'
 #!/bin/sh
 set -e
+id user >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo user
+usermod -aG sudo -s /bin/bash user
+echo 'user:live' | chpasswd
+echo 'root:live123' | chpasswd
 mkdir -p /etc/ssh/sshd_config.d
-printf 'PermitRootLogin prohibit-password\nPasswordAuthentication no\n' > /etc/ssh/sshd_config.d/00-pxe.conf
+printf 'PermitRootLogin yes\nPasswordAuthentication yes\n' > /etc/ssh/sshd_config.d/00-pxe.conf
 systemctl enable ssh systemd-networkd pxe-agent
 # Generate distinct host keys at each live boot.
 rm -f /etc/ssh/ssh_host_*
@@ -51,6 +55,14 @@ HOOK
 chmod +x config/hooks/live/0100-pxe.hook.chroot
 lb build
 test -f chroot/etc/pxe-agent.json
+grep -q '^user:' chroot/etc/passwd
+test -f chroot/etc/ssh/sshd_config.d/00-pxe.conf
+# Validate final squashfs, not merely the build tree.
+for account in user root; do
+    unsquashfs -cat binary/live/filesystem.squashfs etc/shadow | awk -F: -v name="$account" '$1==name && $2 ~ /^\$/ {ok=1} END {exit !ok}'
+done
+unsquashfs -cat binary/live/filesystem.squashfs etc/ssh/sshd_config.d/00-pxe.conf | grep -qx 'PasswordAuthentication yes'
+unsquashfs -cat binary/live/filesystem.squashfs etc/pxe-image-version | grep -Fxq "$VERSION"
 test -f binary/live/filesystem.squashfs
 DEST="$WEBROOT/live/$WEB/versions/$VERSION"
 mkdir -p "$(dirname "$DEST")"

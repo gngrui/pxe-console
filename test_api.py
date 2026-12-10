@@ -32,5 +32,18 @@ with tempfile.TemporaryDirectory() as folder:
         req('/api/activate',{'arch':'amd64','version':'v1'})
         assert '/versions/v1/filesystem.squashfs' in req('/boot/amd64')
         assert 'No active image' in req('/boot/arm64')
+        def rejected(data):
+            try: req('/api/delete-image',data);assert False
+            except urllib.error.HTTPError as e: assert e.code==400
+        delete={'arch':'amd64','version':'v1','confirm':'v1'}
+        rejected(delete) # active version
+        req('/api/deactivate',delete)
+        rejected(delete) # still online
+        inv['image']='v2';req('/agent/checkin',{'inventory':inv},True)
+        rejected({**delete,'confirm':'wrong'})
+        req('/api/delete-image',delete)
+        assert not path.exists() and not req('/api/state')['images']
+        assert 'No active image' in req('/boot/amd64')
+        print('PASS: active and in-use image protection, confirmation, deletion, deactivation')
         print('PASS: authorization, registration, deduplication, script reuse, dispatch, ordered results, import, activation, architecture isolation')
     finally: p.terminate();p.wait()

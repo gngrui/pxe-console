@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import os,json,sqlite3,time,threading,subprocess,secrets,hmac,re,ipaddress,pty,select,signal,hashlib
+import os,json,sqlite3,time,threading,subprocess,secrets,hmac,re,ipaddress,pty,select,signal,hashlib,shutil
 from pathlib import Path
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlsplit,parse_qs
@@ -109,7 +109,8 @@ class Handler(BaseHTTPRequestHandler):
                 with db() as c:
                     c.execute('BEGIN IMMEDIATE')
                     if c.execute("SELECT 1 FROM images WHERE status='building'").fetchone(): raise ValueError('已有构建进行中')
-                    i=c.execute('INSERT INTO images(arch,version,status,packages,created) VALUES(?,?,?,?,?)',(a,v,'building',p,time.time())).lastrowid
+                    i=max([c.execute('SELECT COALESCE(MAX(id),0) FROM images').fetchone()[0]]+[int(f.stem.split('-')[1]) for f in DATA.glob('build-*.log') if f.stem.split('-')[1].isdigit()])+1
+                    c.execute('INSERT INTO images(id,arch,version,status,packages,created) VALUES(?,?,?,?,?,?)',(i,a,v,'building',p,time.time()))
                 threading.Thread(target=build,args=(i,a,v,'\n'.join(p.split())),daemon=True).start()
                 return self.send({'id':i})
             if path=='/api/import' and post:
@@ -118,9 +119,44 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({'id':write('INSERT INTO images(arch,version,status,packages,created) VALUES(?,?,?,?,?)',(a,v,'ready','',time.time()))})
             if path=='/api/activate' and post:
                 a=b['arch'];v=slug(b['version'])
-                if not ready(a,v) and not DEMO: raise ValueError('镜像不完整')
-                if not query("SELECT id FROM images WHERE arch=? AND version=? AND status='ready'",(a,v)): raise ValueError('版本未就绪')
-                write('INSERT INTO routes VALUES(?,?) ON CONFLICT(arch) DO UPDATE SET version=excluded.version',(a,v));return self.send({'ok':True})
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    if not ready(a,v): raise ValueError('镜像不完整')
+                    if not c.execute("SELECT id FROM images WHERE arch=? AND version=? AND status='ready'",(a,v)).fetchone(): raise ValueError('版本未就绪')
+                    c.execute('INSERT INTO routes VALUES(?,?) ON CONFLICT(arch) DO UPDATE SET version=excluded.version',(a,v))
+                return self.send({'ok':True})
+            if path=='/api/deactivate' and post:
+                a=b['arch'];archdir(a);v=slug(b['version'])
+                write('DELETE FROM routes WHERE arch=? AND version=?',(a,v))
+                return self.send({'ok':True})
+            if path=='/api/delete-image' and post:
+                a=b['arch'];v=slug(b['version']);parent=WEB/'live'/archdir(a)/'versions';target=parent/v
+                if b.get('confirm')!=v: raise ValueError('请确认版本号')
+                staged=None
+                try:
+                    with db() as c:
+                        c.execute('BEGIN IMMEDIATE')
+                        row=c.execute('SELECT * FROM images WHERE arch=? AND version=?',(a,v)).fetchone()
+                        if not row: raise ValueError('镜像不存在')
+                        if row['status']=='building': raise ValueError('构建中不能删除')
+                        if c.execute('SELECT 1 FROM routes WHERE arch=? AND version=?',(a,v)).fetchone(): raise ValueError('请先切换或停用当前下发版本')
+                        for d in c.execute('SELECT inventory FROM devices WHERE seen>?',(time.time()-90,)):
+                            inv=json.loads(d['inventory'])
+                            da={'x86_64':'amd64','aarch64':'arm64'}.get(inv.get('arch'),inv.get('arch'))
+                            if inv.get('image')==v and (not da or da==a): raise ValueError('仍有在线设备使用该镜像，请先迁移')
+                        if target.is_symlink() or parent.resolve()!=parent.absolute(): raise ValueError('拒绝删除符号链接目录')
+                        if target.exists():
+                            if not target.is_dir(): raise ValueError('异常镜像路径')
+                            staged=parent/('.deleted-'+secrets.token_hex(16))
+                            target.rename(staged)
+                        c.execute('DELETE FROM images WHERE id=?',(row['id'],))
+                except Exception:
+                    if staged and staged.exists(): staged.rename(target)
+                    raise
+                if staged:
+                    try: shutil.rmtree(staged)
+                    except OSError as e: return self.send({'ok':True,'warning':'记录已删除，但残留目录需管理员清理：'+str(staged)})
+                return self.send({'ok':True})
             if path=='/api/log' and not post:
                 f=DATA/f"build-{int(q['id'][0])}.log"
                 with f.open('rb') as stream:
