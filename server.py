@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import os,json,sqlite3,time,threading,subprocess,secrets,hmac,re,ipaddress,pty,select,signal,hashlib,shutil
 from pathlib import Path
+from package_manifest import manifest,read_status
 from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlsplit,parse_qs
 BASE=Path(__file__).resolve().parent
@@ -56,10 +57,11 @@ def build(id,a,v,p):
     except Exception as e:
         (DATA/f'build-{id}.log').write_text(str(e));write("UPDATE images SET status='failed' WHERE id=?",(id,))
 TERMS={}; LOCK=threading.Lock()
+def offline_after(inv): return 12 if inv.get("heartbeat_interval")==3 else 24
 def terminal(device):
     if DEMO: raise ValueError('演示模式不连接真实设备')
     d=query('SELECT * FROM devices WHERE id=?',(device,))[0]; ip=str(ipaddress.ip_address(d['ip']))
-    if time.time()-d['seen']>90: raise ValueError('设备离线')
+    if time.time()-d['seen']>offline_after(json.loads(d['inventory'])): raise ValueError('设备离线')
     inv=json.loads(d['inventory']); bootid=slug(inv['boot_id'])
     known=DATA/f'known-{device}-{bootid}'
     key=inv.get('ssh_host_key','').split()
@@ -102,6 +104,26 @@ class Handler(BaseHTTPRequestHandler):
                 b=json.loads(self.rfile.read(n) or b'{}')
             if path=='/api/state' and not post:
                 return self.send({k:query('SELECT * FROM '+k+' ORDER BY '+('seen DESC' if k=='devices' else 'rowid DESC')) for k in ('images','routes','devices','scripts','workflows','jobs')})
+            if path=='/api/package-config' and not post:
+                local={}
+                for a in ('amd64','arm64'):
+                    local[a]=[]
+                    for f in sorted((BASE/'packages'/a).glob('*.deb')):
+                        try:
+                            name,arch,version=[subprocess.check_output(['dpkg-deb','-f',str(f),k],text=True,timeout=8).strip() for k in ('Package','Architecture','Version')]
+                            local[a].append({'name':name,'arch':arch,'version':version,'file':f.name,'valid':arch in (a,'all')})
+                        except (OSError,subprocess.SubprocessError): local[a].append({'file':f.name,'valid':False})
+                return self.send({'base':(BASE/'base-packages.txt').read_text().split(),'local':local})
+            if path=='/api/image-packages' and not post:
+                a=q['arch'][0];v=slug(q['version'][0]);p=WEB/'live'/archdir(a)/'versions'/v
+                row=query('SELECT * FROM images WHERE arch=? AND version=?',(a,v))[0]
+                if (p/'packages.json').is_file(): return self.send(json.loads((p/'packages.json').read_text()))
+                if not ready(a,v): raise ValueError('镜像尚未就绪')
+                # Old/imported images: actual installed list, historic requested baseline unknown.
+                result=manifest(read_status(p/'filesystem.squashfs'),'',
+                    row['packages'] or '',[],a)
+                result['legacy']=True
+                return self.send(result)
             if path=='/api/build' and post:
                 a=b['arch'];archdir(a);v=slug(b['version']);p=b.get('packages','')
                 if any(not re.fullmatch(r'[a-z0-9][a-z0-9+.-]*(:[a-z0-9]+)?',x) for x in p.split()): raise ValueError('软件包名非法')
@@ -184,7 +206,12 @@ class Handler(BaseHTTPRequestHandler):
                         c.execute('INSERT INTO jobs(device,name,steps,status,results,created,updated) VALUES(?,?,?,?,?,?,?)',(d,w['name'],json.dumps(steps),'queued','[]',time.time(),time.time()))
                 return self.send({'count':len(ids)})
             if path=='/agent/checkin' and post:
-                inv=b['inventory'];ip=str(ipaddress.ip_address(self.client_address[0]))
+                inv=b.get('inventory');ip=str(ipaddress.ip_address(self.client_address[0]))
+                if inv is None:
+                    prior=query('SELECT inventory FROM devices WHERE id=? AND ip=?',(b.get('device'),ip))
+                    if not prior: return self.send({'register':True})
+                    inv=json.loads(prior[0]['inventory'])
+                    if inv.get('boot_id')!=b.get('boot_id'): return self.send({'register':True})
                 serial=str(inv.get('serial','')).strip()
                 if serial.lower() in ('','none','unknown','default string','to be filled by o.e.m.','not specified'): serial='UUID:'+str(inv.get('uuid') or inv.get('boot_id'))
                 d=hashlib.sha256((ip+'|'+serial).encode()).hexdigest()[:32]
@@ -193,7 +220,10 @@ class Handler(BaseHTTPRequestHandler):
                     old=c.execute('SELECT inventory FROM devices WHERE id=?',(d,)).fetchone()
                     if old and json.loads(old[0]).get('boot_id')!=inv.get('boot_id'):
                         c.execute("UPDATE jobs SET status='interrupted',updated=? WHERE device=? AND status='running'",(time.time(),d))
-                    c.execute('INSERT INTO devices VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen,inventory=excluded.inventory',(d,ip,serial,time.time(),json.dumps(inv)))
+                    if b.get('inventory') is None:
+                        c.execute('UPDATE devices SET seen=? WHERE id=?',(time.time(),d))
+                    else:
+                        c.execute('INSERT INTO devices VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen,inventory=excluded.inventory',(d,ip,serial,time.time(),json.dumps(inv)))
                     c.execute("UPDATE jobs SET status='interrupted',updated=? WHERE device=? AND status='running' AND updated<?",(time.time(),d,time.time()-3800))
                     j=c.execute("SELECT * FROM jobs WHERE device=? AND status='queued' AND NOT EXISTS(SELECT 1 FROM jobs WHERE device=? AND status='running') ORDER BY id LIMIT 1",(d,d)).fetchone()
                     if b.get('busy'): j=None

@@ -1,4 +1,4 @@
-# PXE Fleet 管理控制台 0.2
+# PXE Fleet 管理控制台 0.3
 
 面向隔离的硬件实验网。Python 3 标准库 + SQLite + 原生 HTML/CSS/JS；管理端需要 root（运行 live-build），无 Node/npm 或 Python pip 运行依赖。现有 DHCP/TFTP/Nginx 不需重建。
 
@@ -55,3 +55,15 @@ python3 test_api.py
 - 磁盘只呈现 TYPE=disk，内存按已安装 DIMM，网卡和固件通过现有原始记录解析，RAID JSON 展平，JSON 导出保留完整原始数据，CSV 导出适合 Excel。
 - 镜像删除移除版本化发布目录及记录，不删除构建工作目录或日志；当前下发、构建中或有在线设备报告正在使用的版本不允许删除。停用后该架构无默认启动镜像。离线设备或尚未注册的启动中客户端无法自动判定，删除前应确认。
 - 新镜像发布前验证最终 squashfs 的账号密码哈希、SSH 密码配置及版本标记。真实启动和登录仍需在你的 PXE 环境验证。
+
+## v0.3 软件包及心跳
+
+已有环境执行 `sudo bash upgrade.sh`，然后 Ctrl+F5。新构建必须提供可信的厂商原生 StorCLI DEB：
+- /opt/pxe-console/packages/amd64/：amd64 版
+- /opt/pxe-console/packages/arm64/：arm64 版
+- 目录中的其他 DEB 也会自动安装。文件名不限，包名需包含 storcli，Architecture 必须与目标匹配（其他包可为 all）。
+- 不随本项目分发厂商二进制；缺少匹配的 StorCLI 会禁止构建。已安装的 Python3、ipmitool、StorCLI、其他基础工具与用户额外包必须在最终 squashfs 中存在，否则不发布。构建脚本在镜像内创建 PATH 别名 /usr/local/bin/storcli64，Agent 自动采集。
+- 构建窗口展示默认包及本地 DEB；额外包示例 htop fio sysstat tcpdump iperf3，空格或换行分隔。额外软件包为具体 Debian 软件包名，不支持逗号、apt install 命令、虚拟包或本地文件路径。
+- 镜像列表“软件包”查看版本、架构和来源，以及完整 dpkg 清单；新镜像保存 packages.json，可导出 JSON。旧镜像按需读取 squashfs 的 dpkg 状态，无法还原未记录的历史默认软件包选择。
+- 新 Agent 启动先登记身份，后台采集硬件；3 秒轻量心跳，12 秒判离线，网页 3 秒刷新（通常 12–15 秒显示离线，网络异常或弹窗打开时可能延迟）。旧 Agent 8 秒心跳，24 秒阈值；镜像删除保留更保守 90 秒保护。硬件清单仍约每 5 分钟刷新。
+- 真实 ARM64 / AMD64 构建、厂商 StorCLI 运行和登录需在实体环境验证。测试：python3 test_manifest.py；python3 test_api.py；node test_hardware.js。

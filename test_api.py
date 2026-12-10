@@ -16,6 +16,9 @@ with tempfile.TemporaryDirectory() as folder:
         inv={'serial':'SN-001','uuid':'UUID1','boot_id':'boot-1','model':'Lab server','image':'v1','disks':{'blockdevices':[{'name':'sda','serial':'DISK001','type':'disk'}]}}
         d=req('/agent/checkin',{'inventory':inv},True)['device']
         assert req('/agent/checkin',{'inventory':inv},True)['device']==d
+        assert req('/agent/checkin',{'device':d,'boot_id':'boot-1'},True)['device']==d
+        assert req('/agent/checkin',{'device':d,'boot_id':'wrong'},True)['register']
+        assert 'python3' in req('/api/package-config')['base']
         req('/api/script',{'name':'inventory','body':'lsblk','timeout':20})
         req('/api/script',{'name':'pci','body':'lspci','timeout':20})
         st=req('/api/state'); ids=[x['id'] for x in st['scripts']]
@@ -30,6 +33,8 @@ with tempfile.TemporaryDirectory() as folder:
         for f in ('vmlinuz','initrd.img','filesystem.squashfs'): (path/f).write_text('test')
         req('/api/import',{'arch':'amd64','version':'v1'})
         req('/api/activate',{'arch':'amd64','version':'v1'})
+        (path/'packages.json').write_text(json.dumps({'verified':True,'installed':[{'name':'python3'}]}))
+        assert req('/api/image-packages?arch=amd64&version=v1')['verified']
         assert '/versions/v1/filesystem.squashfs' in req('/boot/amd64')
         assert 'No active image' in req('/boot/arm64')
         def rejected(data):

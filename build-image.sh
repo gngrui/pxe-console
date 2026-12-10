@@ -16,10 +16,27 @@ if [[ "$ARCH" == arm64 && "$(uname -m)" != aarch64 ]]; then
 fi
 lb config -a "$ARCH" --distribution trixie "${QEMU[@]}" --mirror-bootstrap "$MIRROR" --mirror-chroot "$MIRROR" --mirror-binary "$MIRROR" --security false --updates true --binary-images iso-hybrid --debian-installer none --apt-recommends false --apt-indices false --bootappend-live "boot=live components"
 mkdir -p config/package-lists config/includes.chroot/{etc/modules-load.d,etc/systemd/system/multi-user.target.wants,etc/network/interfaces.d,usr/local/sbin,root/.ssh} config/hooks/live
-cat > config/package-lists/custom.list.chroot <<'PKGS'
-openssh-server python3 util-linux sudo iproute2 ifupdown isc-dhcp-client pciutils usbutils lsof smartmontools nvme-cli ethtool dmidecode lm-sensors ipmitool freeipmi-tools curl less nano
-PKGS
+tr ' ' '\n' < "$BASE/base-packages.txt" > config/package-lists/custom.list.chroot
 cat "$PKGFILE" >> config/package-lists/custom.list.chroot
+# Only install trusted vendor DEBs supplied for the target architecture.
+mkdir -p config/packages.chroot
+: > local-packages.txt
+shopt -s nullglob
+DEBS=("$BASE/packages/$ARCH/"*.deb)
+storcli_found=0
+for deb in "${DEBS[@]}"; do
+    debarch=$(dpkg-deb -f "$deb" Architecture)
+    pkg=$(dpkg-deb -f "$deb" Package)
+    [[ "$debarch" == "$ARCH" || "$debarch" == all ]] || { echo "错误：$deb 架构 $debarch 不匹配 $ARCH"; exit 1; }
+    if [[ "${pkg,,}" == *storcli* ]]; then
+        [[ "$debarch" == "$ARCH" ]] || { echo "StorCLI 必须是 $ARCH 原生架构包"; exit 1; }
+        storcli_found=1
+    fi
+    printf '%s\n' "$pkg" >> local-packages.txt
+    cp -v "$deb" config/packages.chroot/
+done
+(( storcli_found )) || { echo "错误：请将 $ARCH 的 StorCLI DEB 放入 $BASE/packages/$ARCH/"; exit 1; }
+shopt -u nullglob
 printf 'ipmi_devintf\nipmi_si\n' > config/includes.chroot/etc/modules-load.d/ipmi.conf
 # systemd-networkd matches all physical Ethernet interfaces, including eth* and en*.
 mkdir -p config/includes.chroot/etc/systemd/network
@@ -46,6 +63,13 @@ echo 'user:live' | chpasswd
 echo 'root:live123' | chpasswd
 mkdir -p /etc/ssh/sshd_config.d
 printf 'PermitRootLogin yes\nPasswordAuthentication yes\n' > /etc/ssh/sshd_config.d/00-pxe.conf
+# Vendor packages may install under /opt, outside PATH.
+FOUND=$(find /opt /usr -type f \( -name storcli -o -name storcli64 -o -name storcli2 \) -executable -print -quit)
+test -n "$FOUND" || { echo "StorCLI executable missing"; exit 1; }
+mkdir -p /usr/local/bin
+if [ "$FOUND" != /usr/local/bin/storcli64 ]; then ln -sf "$FOUND" /usr/local/bin/storcli64; fi
+command -v python3
+command -v ipmitool
 systemctl enable ssh systemd-networkd pxe-agent
 # Generate distinct host keys at each live boot.
 rm -f /etc/ssh/ssh_host_*
@@ -73,6 +97,11 @@ trap 'rm -rf "$STAGE"' EXIT
 cp binary/live/vmlinuz-* "$STAGE/vmlinuz"
 cp binary/live/initrd.img-* "$STAGE/initrd.img"
 cp binary/live/filesystem.squashfs "$STAGE/"
+python3 "$BASE/package_manifest.py" "$STAGE/filesystem.squashfs" "$BASE/base-packages.txt" "$PKGFILE" local-packages.txt "$ARCH" > "$STAGE/packages.json"
+unsquashfs -l "$STAGE/filesystem.squashfs" > image-files.txt
+grep -q '/usr/local/bin/storcli64$' image-files.txt
+grep -q '/usr/bin/python3$' image-files.txt
+grep -q '/usr/bin/ipmitool$' image-files.txt || grep -q '/usr/sbin/ipmitool$' image-files.txt
 (cd "$STAGE"; sha256sum vmlinuz initrd.img filesystem.squashfs > SHA256SUMS)
 chmod -R a+rX "$STAGE"
 mv -T "$STAGE" "$DEST"

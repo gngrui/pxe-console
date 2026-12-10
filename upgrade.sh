@@ -21,7 +21,8 @@ python3 - "$BACKUP" <<'PY'
 import sqlite3,sys
 with sqlite3.connect('/var/lib/pxe-console/db.sqlite') as source, sqlite3.connect(sys.argv[1]+'/db.sqlite') as target: source.backup(target)
 PY
-cp -a "$SRC"/{server.py,build-image.sh,static,agent} "$DEST/"
+cp -a "$SRC"/{server.py,build-image.sh,package_manifest.py,base-packages.txt,static,agent} "$DEST/"
+mkdir -p "$DEST/packages/"{amd64,arm64}
 chmod +x "$DEST/build-image.sh"
 systemctl start pxe-console
 trap - EXIT
