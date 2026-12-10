@@ -64,10 +64,16 @@ echo 'root:live123' | chpasswd
 mkdir -p /etc/ssh/sshd_config.d
 printf 'PermitRootLogin yes\nPasswordAuthentication yes\n' > /etc/ssh/sshd_config.d/00-pxe.conf
 # Vendor packages may install under /opt, outside PATH.
-FOUND=$(find /opt /usr -type f \( -name storcli -o -name storcli64 -o -name storcli2 \) -executable -print -quit)
-test -n "$FOUND" || { echo "StorCLI executable missing"; exit 1; }
 mkdir -p /usr/local/bin
-if [ "$FOUND" != /usr/local/bin/storcli64 ]; then ln -sf "$FOUND" /usr/local/bin/storcli64; fi
+found=0
+for cli in storcli64 storcli storcli2; do
+    path=$(find /opt /usr -type f -name "$cli" -executable -print -quit)
+    if [ -n "$path" ]; then
+        found=1
+        if [ "$path" != "/usr/local/bin/$cli" ]; then ln -sf "$path" "/usr/local/bin/$cli"; fi
+    fi
+done
+test "$found" = 1 || { echo "StorCLI executable missing"; exit 1; }
 command -v python3
 command -v ipmitool
 systemctl enable ssh systemd-networkd pxe-agent
@@ -99,7 +105,7 @@ cp binary/live/initrd.img-* "$STAGE/initrd.img"
 cp binary/live/filesystem.squashfs "$STAGE/"
 python3 "$BASE/package_manifest.py" "$STAGE/filesystem.squashfs" "$BASE/base-packages.txt" "$PKGFILE" local-packages.txt "$ARCH" > "$STAGE/packages.json"
 unsquashfs -l "$STAGE/filesystem.squashfs" > image-files.txt
-grep -q '/usr/local/bin/storcli64$' image-files.txt
+grep -Eq '/usr/local/bin/(storcli64|storcli|storcli2)$' image-files.txt
 grep -q '/usr/bin/python3$' image-files.txt
 grep -q '/usr/bin/ipmitool$' image-files.txt || grep -q '/usr/sbin/ipmitool$' image-files.txt
 (cd "$STAGE"; sha256sum vmlinuz initrd.img filesystem.squashfs > SHA256SUMS)

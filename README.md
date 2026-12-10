@@ -1,4 +1,4 @@
-# PXE Fleet 管理控制台 0.3
+# PXE Fleet 管理控制台 0.3.1
 
 面向隔离的硬件实验网。Python 3 标准库 + SQLite + 原生 HTML/CSS/JS；管理端需要 root（运行 live-build），无 Node/npm 或 Python pip 运行依赖。现有 DHCP/TFTP/Nginx 不需重建。
 
@@ -67,3 +67,14 @@ python3 test_api.py
 - 镜像列表“软件包”查看版本、架构和来源，以及完整 dpkg 清单；新镜像保存 packages.json，可导出 JSON。旧镜像按需读取 squashfs 的 dpkg 状态，无法还原未记录的历史默认软件包选择。
 - 新 Agent 启动先登记身份，后台采集硬件；3 秒轻量心跳，12 秒判离线，网页 3 秒刷新（通常 12–15 秒显示离线，网络异常或弹窗打开时可能延迟）。旧 Agent 8 秒心跳，24 秒阈值；镜像删除保留更保守 90 秒保护。硬件清单仍约每 5 分钟刷新。
 - 真实 ARM64 / AMD64 构建、厂商 StorCLI 运行和登录需在实体环境验证。测试：python3 test_manifest.py；python3 test_api.py；node test_hardware.js。
+
+## v0.3.1 内置 StorCLI2（覆盖上文 v0.3 手动准备安装包的说明）
+
+本版本包含用户提供的 Broadcom Avenger StorCLI2 08.018.000.0014 原始 DEB：
+- packages/amd64/storcli2_08.018.000.0014_amd64.deb
+- packages/arm64/storcli2_08.018.000.0014_arm64.deb
+
+install.sh 和 upgrade.sh 均自动复制对应包至 /opt/pxe-console/packages/，保留已有同名软件包及其他自定义包。构建时根据目标架构选取对应目录，不需要再手动上传。原始软件包 SHA256SUMS 与厂商说明保留在 packages/。
+镜像内暴露真实命令 storcli2；若另外提供传统 StorCLI 包，则也暴露 storcli64 或 storcli。Agent 自动检测并避免同一个二进制重复采集。
+厂商本次发布说明只列出 Avenger 9600 系列及 Avenger2 9700 系列等控制器，并未列出 MegaRAID 9560。若需 9560，另行提供支持该控制器的传统 StorCLI 软件包，两者可以同时纳入构建（以厂商包文件不冲突为前提）。实际控制器识别须实机验证。
+升级后新构建镜像才包含新增工具，既有镜像不变。本次验证 DEB 元数据、ELF 架构及复制流程，未运行厂商二进制或实际构建镜像。
