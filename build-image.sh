@@ -1,0 +1,67 @@
+#!/bin/bash
+set -euo pipefail
+umask 022
+ARCH=$1
+VERSION=$2
+PKGFILE=$3
+BASE=$(cd "$(dirname "$0")"; pwd)
+source /etc/pxe-console/settings
+case "$ARCH" in amd64) WEB=x86_64;; arm64) WEB=arm64;; *) exit 2;; esac
+[[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || exit 2
+WORK=$(mktemp -d "$BUILD_ROOT/build-${ARCH}-${VERSION}-XXXXXX")
+cd "$WORK"
+QEMU=()
+if [[ "$ARCH" == arm64 && "$(uname -m)" != aarch64 ]]; then
+ QEMU=(--bootstrap-qemu-arch arm64 --bootstrap-qemu-static /usr/bin/qemu-aarch64-static)
+fi
+lb config -a "$ARCH" --distribution trixie "${QEMU[@]}" --mirror-bootstrap "$MIRROR" --mirror-chroot "$MIRROR" --mirror-binary "$MIRROR" --security false --updates true --binary-images iso-hybrid --debian-installer none --apt-recommends false --apt-indices false --bootappend-live "boot=live components"
+mkdir -p config/package-lists config/includes.chroot/{etc/modules-load.d,etc/systemd/system/multi-user.target.wants,etc/network/interfaces.d,usr/local/sbin,root/.ssh} config/hooks/live
+cat > config/package-lists/custom.list.chroot <<'PKGS'
+openssh-server python3 util-linux sudo iproute2 ifupdown isc-dhcp-client pciutils usbutils lsof smartmontools nvme-cli ethtool dmidecode lm-sensors ipmitool freeipmi-tools curl less nano
+PKGS
+cat "$PKGFILE" >> config/package-lists/custom.list.chroot
+printf 'ipmi_devintf\nipmi_si\n' > config/includes.chroot/etc/modules-load.d/ipmi.conf
+# systemd-networkd matches all physical Ethernet interfaces, including eth* and en*.
+mkdir -p config/includes.chroot/etc/systemd/network
+cat > config/includes.chroot/etc/systemd/network/20-pxe.network <<'NET'
+[Match]
+Type=ether
+[Network]
+DHCP=ipv4
+NET
+cp "$BASE/agent/agent.py" config/includes.chroot/usr/local/sbin/pxe-agent
+cp "$BASE/agent/pxe-agent.service" config/includes.chroot/etc/systemd/system/
+cp /etc/pxe-console/agent.json config/includes.chroot/etc/pxe-agent.json
+chmod 600 config/includes.chroot/etc/pxe-agent.json
+cp /etc/pxe-console/ssh_key.pub config/includes.chroot/root/.ssh/authorized_keys
+chmod 700 config/includes.chroot/root/.ssh
+chmod 600 config/includes.chroot/root/.ssh/authorized_keys
+echo "$VERSION" > config/includes.chroot/etc/pxe-image-version
+cat > config/hooks/live/0100-pxe.hook.chroot <<'HOOK'
+#!/bin/sh
+set -e
+mkdir -p /etc/ssh/sshd_config.d
+printf 'PermitRootLogin prohibit-password\nPasswordAuthentication no\n' > /etc/ssh/sshd_config.d/00-pxe.conf
+systemctl enable ssh systemd-networkd pxe-agent
+# Generate distinct host keys at each live boot.
+rm -f /etc/ssh/ssh_host_*
+mkdir -p /etc/systemd/system/ssh.service.d
+printf '[Service]\nExecStartPre=/usr/bin/ssh-keygen -A\n' > /etc/systemd/system/ssh.service.d/keys.conf
+HOOK
+chmod +x config/hooks/live/0100-pxe.hook.chroot
+lb build
+test -f chroot/etc/pxe-agent.json
+test -f binary/live/filesystem.squashfs
+DEST="$WEBROOT/live/$WEB/versions/$VERSION"
+mkdir -p "$(dirname "$DEST")"
+chmod 755 "$WEBROOT/live/$WEB" "$(dirname "$DEST")"
+test ! -e "$DEST"
+STAGE=$(mktemp -d "$(dirname "$DEST")/.stage.XXXXXX")
+trap 'rm -rf "$STAGE"' EXIT
+cp binary/live/vmlinuz-* "$STAGE/vmlinuz"
+cp binary/live/initrd.img-* "$STAGE/initrd.img"
+cp binary/live/filesystem.squashfs "$STAGE/"
+(cd "$STAGE"; sha256sum vmlinuz initrd.img filesystem.squashfs > SHA256SUMS)
+chmod -R a+rX "$STAGE"
+mv -T "$STAGE" "$DEST"
+echo "Published $DEST"

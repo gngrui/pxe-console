@@ -1,0 +1,64 @@
+#!/bin/bash
+set -euo pipefail
+[[ $EUID == 0 ]] || { echo "Run as root"; exit 1; }
+IP=${1:?Usage: ./install.sh 192.168.254.10}
+python3 - "$IP" <<'PY'
+import ipaddress,sys
+ipaddress.IPv4Address(sys.argv[1])
+PY
+SRC=$(cd "$(dirname "$0")";pwd)
+apt-get update
+apt-get install -y live-build debootstrap openssh-client python3 nginx qemu-user-static binfmt-support squashfs-tools
+install -d -m 700 /etc/pxe-console /var/lib/pxe-console
+install -d /opt/pxe-console /var/www/html/live /root/live/managed
+cp -a "$SRC"/{server.py,build-image.sh,static,agent} /opt/pxe-console/
+chmod +x /opt/pxe-console/build-image.sh
+umask 077
+if [[ ! -f /etc/pxe-console/admin.token ]]; then
+ python3 -c 'import secrets; print(secrets.token_urlsafe(32))' >/etc/pxe-console/admin.token
+fi
+if [[ ! -f /etc/pxe-console/agent.json ]]; then
+ python3 - "$IP" <<'PY'
+import json,secrets,sys
+with open('/etc/pxe-console/agent.json','w') as f: json.dump({'url':'http://'+sys.argv[1]+':8088','token':secrets.token_urlsafe(32)},f)
+PY
+fi
+test -f /etc/pxe-console/ssh_key || ssh-keygen -q -t ed25519 -N '' -f /etc/pxe-console/ssh_key
+cat > /etc/pxe-console/settings <<'SET'
+BUILD_ROOT=/root/live/managed
+WEBROOT=/var/www/html
+MIRROR=http://mirrors.tuna.tsinghua.edu.cn/debian/
+SET
+cat > /etc/systemd/system/pxe-console.service <<UNIT
+[Unit]
+Description=PXE Fleet management server
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+Environment=PXE_BIND=$IP
+Environment=PXE_PORT=8088
+Environment=PXE_URL=http://$IP
+ExecStart=/usr/bin/python3 /opt/pxe-console/server.py
+Restart=on-failure
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 644 /etc/systemd/system/pxe-console.service
+cat > /var/www/html/boot-managed.ipxe <<BOOT
+#!ipxe
+iseq \${buildarch} arm64 && chain http://$IP:8088/boot/arm64 ||
+iseq \${buildarch} aarch64 && chain http://$IP:8088/boot/arm64 ||
+iseq \${buildarch} x86_64 && chain http://$IP:8088/boot/amd64 ||
+iseq \${buildarch} i386 && chain http://$IP:8088/boot/amd64 ||
+echo Unsupported architecture
+shell
+BOOT
+chmod 644 /var/www/html/boot-managed.ipxe
+systemctl daemon-reload
+systemctl enable --now pxe-console.service
+systemctl restart pxe-console.service
+echo "Console: http://$IP:8088/"
+echo "Admin token: $(cat /etc/pxe-console/admin.token)"
+echo "Existing boot.ipxe unchanged. After activating an image, back up boot.ipxe and copy boot-managed.ipxe over it."

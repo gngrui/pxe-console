@@ -1,0 +1,10 @@
+packages/
+__pycache__/
+*.pyc
+*.sqlite
+*.sqlite-*
+*.log
+.env
+*.token
+ssh_key*
+agent.json
