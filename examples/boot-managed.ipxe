@@ -1,0 +1,7 @@
+#!ipxe
+iseq ${buildarch} arm64 && chain http://192.168.254.10:8088/boot/arm64 ||
+iseq ${buildarch} aarch64 && chain http://192.168.254.10:8088/boot/arm64 ||
+iseq ${buildarch} x86_64 && chain http://192.168.254.10:8088/boot/amd64 ||
+iseq ${buildarch} i386 && chain http://192.168.254.10:8088/boot/amd64 ||
+echo Unsupported architecture
+shell
