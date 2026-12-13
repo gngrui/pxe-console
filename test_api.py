@@ -51,4 +51,37 @@ with tempfile.TemporaryDirectory() as folder:
         assert 'No active image' in req('/boot/amd64')
         print('PASS: active and in-use image protection, confirmation, deletion, deactivation')
         print('PASS: authorization, registration, deduplication, script reuse, dispatch, ordered results, import, activation, architecture isolation')
+        import sqlite3
+        def deny(body):
+            try: req('/api/remove',body);assert False
+            except urllib.error.HTTPError as e: assert e.code==400
+        deny(dict(table='scripts',id=ids[0],name=st['scripts'][0]['name']))
+        inv['heartbeat_interval']=3
+        req('/agent/checkin',{'inventory':inv},True)
+        def presence():
+            return req('/api/presence')[d]
+        def age(seconds):
+            with sqlite3.connect(Path(folder)/'db.sqlite') as c:
+                c.execute('UPDATE devices SET seen=? WHERE id=?',(time.time()-seconds,d))
+        assert presence()['status']=='在线'
+        deny(dict(table='devices',id=d,seen=presence()['seen']))
+        age(7)
+        assert presence()['status']=='心跳延迟'
+        age(11)
+        assert presence()['status']=='离线'
+        deletion=dict(table='devices',id=d,seen=presence()['seen'])
+        req('/agent/checkin',{'inventory':inv},True)
+        deny(deletion)
+        queued=req('/api/dispatch',{'workflow':wf,'devices':[d]})['jobs'][0]
+        age(11)
+        deny(dict(table='devices',id=d,seen=presence()['seen']))
+        req('/agent/checkin',{'inventory':inv},True)
+        deny(dict(table='jobs',status='running',**queued))
+        deny(dict(table='jobs',status='queued',**queued))
+        req('/agent/result',dict(device=d,job=queued['id'],index=0,rc=9,output='fail'),True)
+        age(300000)
+        req('/api/remove',dict(table='devices',id=d,seen=presence()['seen']))
+        assert not req('/api/state')['devices'] and len(req('/api/state')['jobs'])==2
+        assert req('/agent/checkin',{'device':d,'boot_id':inv['boot_id']},True)['register']
+        print('PASS: heartbeat transitions, reference guards, deletion races, offline cleanup')
     finally: p.terminate();p.wait()

@@ -16,16 +16,27 @@ const obj = (x) => {
     return {};
   }
 };
-const online = (d) => now() - d.seen < (obj(d.inventory).heartbeat_interval === 3 ? 12 : 24);
+const age = (d) => d.age + (performance.now() - d.received) / 1000;
+function health(d) {
+  if (!d.received || performance.now() - d.received > 6500) return "未知";
+  return age(d) >= d.limit ? "离线" : age(d) >= d.warn ? "心跳延迟" : "在线";
+}
+const online = (d) => health(d) === "在线";
+function badge(d) {
+  return '<span data-health="' + d.id + '">' + status(health(d)) + "</span>";
+}
+
 const now = () => Date.now() / 1000,
   date = (x) => new Date(x * 1000).toLocaleString();
 const status = (x) =>
   '<span class="pill ' +
   (["ready", "success", "在线"].includes(x)
     ? "good"
-    : ["failed", "interrupted", "离线"].includes(x)
-      ? "bad"
-      : "") +
+    : x === "心跳延迟"
+      ? "late"
+      : ["failed", "interrupted", "离线"].includes(x)
+        ? "bad"
+        : "") +
   '">' +
   esc(x) +
   "</span>";
@@ -38,6 +49,7 @@ const titles = {
 };
 async function api(path, data) {
   let r = await fetch("/api/" + path, {
+    signal: data === undefined ? AbortSignal.timeout(path === "presence" ? 3000 : 30000) : undefined,
     method: data === undefined ? "GET" : "POST",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: data === undefined ? undefined : JSON.stringify(data),
@@ -55,6 +67,8 @@ async function refresh() {
       next = await api("state");
     if (auth !== token) return;
     state = next;
+    for (const d of state.devices) d.received = performance.now();
+    for (const id of selected) if (!state.devices.some((d) => d.id === id)) selected.delete(id);
     updateStatus();
     $("connection").textContent = "● 已连接";
     if (document.activeElement !== $("search") && $("popup").hidden) render();
@@ -145,11 +159,11 @@ function render() {
       metric("待执行任务", state.jobs.filter((j) => j.status === "queued").length) +
       '</div><div class="panel"><div class="toolbar"><input id="search" placeholder="搜索 IP / SN / 型号" value="' +
       esc(search) +
-      '"><button id="all">全选当前</button><button id="none">清空选择</button><button id="dispatch" class="primary">下发功能（' +
+      '"><button id="all">全选当前</button><button id="none">清空选择</button><button id="dispatch" class="primary">下发任务（' +
       selected.size +
       "）</button></div>" +
       table(
-        ["选择", "状态", "IP 地址", "整机 SN", "型号", "镜像", "硬盘", "操作"],
+        ["选择", "状态", "最近心跳", "IP 地址", "整机 SN", "型号", "镜像", "硬盘", "操作"],
         ds.map((d) => {
           let i = obj(d.inventory);
           return tr([
@@ -158,7 +172,8 @@ function render() {
               '" ' +
               (selected.has(d.id) ? "checked" : "") +
               ">",
-            status(online(d) ? "在线" : "离线"),
+            badge(d),
+            '<span data-age="' + d.id + '">' + elapsed(d) + "</span>",
             esc(d.ip),
             esc(d.serial),
             esc(i.model),
@@ -168,7 +183,11 @@ function render() {
               d.id +
               '">硬件详情</button><button data-ssh="' +
               d.id +
-              '">SSH</button>',
+              '">SSH</button><button class="danger" data-offline="' +
+              d.id +
+              '" ' +
+              (health(d) === "离线" ? "" : "hidden") +
+              ">删除</button>",
           ]);
         }),
       ) +
@@ -225,7 +244,7 @@ function render() {
             esc(s.name),
             s.timeout + " 秒",
             esc(s.body.slice(0, 70)),
-            '<button data-script="' + s.id + '">编辑</button>',
+            '<button data-script="' + s.id + '">编辑</button>' + removeButton("scripts", s),
           ]),
         ),
       ) +
@@ -242,7 +261,7 @@ function render() {
             obj(w.steps)
               .map((id) => esc(state.scripts.find((s) => s.id === id)?.name || id))
               .join(" → "),
-            '<button data-workflow="' + w.id + '">编辑</button>',
+            '<button data-workflow="' + w.id + '">编辑</button>' + removeButton("workflows", w),
           ]),
         ),
       ) +
@@ -259,7 +278,7 @@ function render() {
             esc(state.devices.find((d) => d.id === j.device)?.ip || j.device),
             status(j.status),
             date(j.created),
-            '<button data-job="' + j.id + '">查看结果</button>',
+            '<button data-job="' + j.id + '">查看结果</button>' + removeButton("jobs", j),
           ]),
         ),
       ) +
@@ -293,13 +312,17 @@ function render() {
     (c) =>
       (c.onchange = () => {
         c.checked ? selected.add(c.dataset.check) : selected.delete(c.dataset.check);
-        $("dispatch").textContent = "下发功能（" + selected.size + "）";
+        $("dispatch").textContent = "下发任务（" + selected.size + "）";
       }),
   );
   const bind = (sel, fn) =>
     document
       .querySelectorAll("[data-" + sel + "]")
-      .forEach((b) => (b.onclick = () => fn(b.dataset[sel])));
+      .forEach((b) => (b.onclick = () => fn(b.getAttribute("data-" + sel))));
+  bind("remove-row", removeRow);
+  document
+    .querySelectorAll("[data-offline]")
+    .forEach((b) => (b.onclick = () => removeRow("devices:" + b.dataset.offline)));
   bind("packages", (id) => imagePackages(state.images.find((x) => x.id == id)));
   bind("delete", (id) => {
     let i = state.images.find((x) => x.id == id);
@@ -535,23 +558,96 @@ function workflow(w = {}) {
 }
 function dispatch(ids = [...selected]) {
   if (!ids.length) return notice("请先选择设备");
-  let targets = ids
-    .map((id) => state.devices.find((d) => d.id === id))
-    .map((d) => (d ? esc(d.ip) + " / " + esc(d.serial) : "未知设备"))
-    .join("<br>");
-  modal(
-    "<h2>向 " +
-      ids.length +
-      ' 台设备下发功能</h2><div class="targets">' +
-      targets +
-      '</div><p>脚本以 root 权限执行；离线设备将在重新上线时领取任务。</p><select id="wf">' +
-      state.workflows.map((x) => '<option value="' + x.id + '">' + esc(x.name) + "</option>").join("") +
-      '</select> <button class="primary" id="send">确认下发</button>',
+  const targets = ids.map((id) => state.devices.find((d) => d.id === id));
+  if (targets.some((d) => !d)) return notice("设备列表已变化，请重新选择");
+  const choices = [...sessions].filter(
+    (s) => ids.length === 1 && s.id === ids[0] && !s.outputOnly && !s.watching && s.status === "已连接",
   );
-  $("send").onclick = () => {
-    if ($("wf").value && confirm("确定执行此功能？"))
-      action("dispatch", { workflow: $("wf").value, devices: ids });
+  const opts = (rows, kind) =>
+    rows
+      .map((row) => '<option value="' + kind + ":" + row.id + '">' + esc(row.name) + "</option>")
+      .join("");
+  modal(
+    "<h2>下发脚本或功能 · " +
+      ids.length +
+      ' 台设备</h2><div class="targets">' +
+      targets.map((d) => esc(d.ip) + " / " + esc(d.serial) + " · " + health(d)).join("<br>") +
+      '</div><label>执行内容</label><select id="wf"><optgroup label="功能编排">' +
+      opts(state.workflows, "workflow") +
+      '</optgroup><optgroup label="单个脚本">' +
+      opts(state.scripts, "script") +
+      '</optgroup></select><label>关联终端</label><select id="watch"><option value="">不关联，仅保存执行记录</option><option value="new">新建输出终端（每台设备一个）</option>' +
+      choices
+        .map((s, i) => '<option value="' + i + '">已有 SSH · ' + esc(s.name) + "</option>")
+        .join("") +
+      '</select><p>任务以 root 运行，离线设备上线后领取。关联后可查看只读输出，关闭终端不会取消任务。</p><button id="save" class="primary">确认下发</button>',
+  );
+  if (!$("wf").value) {
+    $("save").disabled = true;
+    $("wf").add(new Option("请先创建脚本或功能", ""));
+  }
+  $("save").onclick = async () => {
+    const [kind, id] = $("wf").value.split(":"),
+      watch = $("watch").value;
+    const session = watch && watch !== "new" ? choices[Number(watch)] : null;
+    if (session && (!sessions.has(session) || session.watching)) return alert("终端不可用，请重新选择");
+    if (!confirm("确定向 " + ids.length + " 台设备下发「" + $("wf").selectedOptions[0].text + "」？"))
+      return;
+    const btn = $("save");
+    btn.disabled = true;
+    try {
+      const reply = await api("dispatch", { [kind]: id, devices: ids, watch: !!watch });
+      $("modal").close();
+      if (watch) for (const j of reply.jobs) watchJob(j, session);
+      await refresh();
+    } catch (e) {
+      alert(e.message);
+      btn.disabled = false;
+    }
   };
+}
+function removeButton(table, row) {
+  return (
+    '<button class="danger" data-remove-row="' +
+    table +
+    ":" +
+    row.id +
+    '" ' +
+    (table === "jobs" && row.status === "running" ? 'disabled title="运行中不可删除"' : "") +
+    ">" +
+    (table === "jobs" && row.status === "queued" ? "取消并删除" : "删除") +
+    "</button>"
+  );
+}
+async function removeRow(value) {
+  const [table, id] = value.split(":"),
+    row = state[table].find((x) => x.id == id);
+  if (!row) return;
+  const target = table === "devices" ? row.ip + " / " + row.serial : row.name;
+  const msg = {
+    devices: "删除离线设备，保留历史执行记录。再次签到会重新注册。",
+    jobs: row.status === "queued" ? "取消排队并删除此任务。" : "永久删除本次执行记录和输出。",
+    scripts: "删除此脚本。",
+    workflows: "删除此功能，保留脚本及已下发的任务。",
+  };
+  if (
+    !confirm(
+      msg[table] +
+        "\n" +
+        target +
+        (table === "jobs" ? " #" + row.id + " · " + date(row.created) : "") +
+        "\n确定继续？",
+    )
+  )
+    return;
+  await action("remove", {
+    table,
+    id,
+    name: row.name,
+    status: row.status,
+    seen: row.seen,
+    created: row.created,
+  });
 }
 const clean = (v) => (v === null || v === undefined || v === "" ? "—" : String(v));
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -750,7 +846,7 @@ function detail(d) {
       "</div><p>SN: " +
       esc(d.serial) +
       "</p>" +
-      status(online(d) ? "在线" : "离线") +
+      badge(d) +
       '</div><div class="hw-export"><button id="exportCsv">导出 CSV</button><button id="exportJson">导出 JSON</button></div></div><div class="cards">' +
       metric("磁盘（OS 可见）", Array.isArray(i.disks?.blockdevices) ? disk.rows.length : "—") +
       metric("内存条（已识别）", mem.rows.length || "—") +

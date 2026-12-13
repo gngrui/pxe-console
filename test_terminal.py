@@ -122,7 +122,7 @@ def test(d):
             page.click('[data-page="scripts"]')
             page.click('#newScript')
             page.fill('#name','Test script')
-            page.fill('#body','echo demo')
+            page.fill('#body','echo first; sleep 3; echo last >&2')
             page.click('#save')
             page.wait_for_selector('[data-script]')
             page.click('[data-page="workflows"]')
@@ -135,7 +135,45 @@ def test(d):
             page.check('[data-check]')
             page.click('#dispatch')
             assert 'LAB-001' in page.inner_text('.targets')
-            page.click('#closeModal')
+            page.on('dialog',lambda dialog:dialog.accept())
+            page.select_option('#watch','0')
+            page.select_option('#wf','script:1')
+            page.click('#save')
+            page.wait_for_selector('.output')
+            job=api('/agent/checkin',{'inventory':inv})['job']
+            cfg=d/'client.json'
+            cfg.write_text(json.dumps({'url':URL,'token':'local-test'}))
+            cmd=job['steps'][0]['body'].replace('/etc/pxe-agent.json',str(cfg))
+            with subprocess.Popen(['/bin/bash','-c',cmd],stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as run:
+                page.wait_for_function("document.querySelector('.output pre').textContent.includes('first')")
+                assert run.poll() is None
+                out=run.communicate(timeout=6)[0].decode()
+                assert out=='first\nlast\n',repr(out)
+            api('/agent/result',dict(device=device,job=job['id'],index=0,rc=0,output=out))
+            page.wait_for_function("document.querySelector('.output pre').textContent.includes('last')")
+            if os.getenv('SCREENSHOT'):
+                page.screenshot(path=os.environ['SCREENSHOT'])
+            page.click('.output button')
+            page.click('#dispatch')
+            page.select_option('#watch','new')
+            page.click('#save')
+            page.wait_for_function('active.outputOnly===true')
+            page.click('[data-page="jobs"]')
+            for table in ['jobs','jobs','workflows','scripts']:
+                page.click('[data-page="'+table+'"]')
+                button=page.locator('[data-remove-row]').first
+                old=button.get_attribute('data-remove-row')
+                button.click()
+                page.wait_for_selector('[data-remove-row="'+old+'"]',state='detached')
+            page.click('[data-page="devices"]')
+            page.fill('#search','LAB')
+            import sqlite3
+            with sqlite3.connect(d/'db.sqlite') as db:
+                db.execute('UPDATE devices SET seen=seen-86400')
+            page.wait_for_selector('[data-offline]:visible')
+            assert '离线' in page.inner_text('[data-health]')
+            page.click('[data-offline]')
+            page.wait_for_selector('[data-detail]',state='detached')
             page.click('#logout')
             assert page.locator('#tabs>div').count()==0
             assert not errors, errors

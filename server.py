@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import terminal as bridge
+from live_output import wrap
 import os,json,sqlite3,time,threading,subprocess,secrets,hmac,re,ipaddress,hashlib,shutil
 from pathlib import Path
 from package_manifest import manifest,read_status
@@ -33,10 +34,15 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY,ip TEXT,serial TEXT,seen REAL,inventory TEXT);
     CREATE TABLE IF NOT EXISTS scripts(id INTEGER PRIMARY KEY,name TEXT,body TEXT,timeout INTEGER);
     CREATE TABLE IF NOT EXISTS workflows(id INTEGER PRIMARY KEY,name TEXT,steps TEXT);
+    CREATE TABLE IF NOT EXISTS job_counter(id INTEGER PRIMARY KEY CHECK(id=1),last INTEGER);
+    CREATE TABLE IF NOT EXISTS previews(job INTEGER PRIMARY KEY,key TEXT,idx INTEGER,output TEXT);
     CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,device TEXT,name TEXT,steps TEXT,status TEXT,results TEXT,created REAL,updated REAL);
     """)
     c.execute("UPDATE images SET status='interrupted' WHERE status='building'")
     c.execute("UPDATE jobs SET status='interrupted' WHERE status='running'")
+    c.execute("INSERT OR IGNORE INTO job_counter VALUES(1,0)")
+    c.execute("UPDATE job_counter SET last=max(last,(SELECT coalesce(max(id),0) FROM jobs))")
+    c.execute("DELETE FROM previews WHERE job NOT IN (SELECT id FROM jobs WHERE status='queued')")
 def slug(s):
     if not isinstance(s,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}',s): raise ValueError('版本格式非法')
     return s
@@ -59,11 +65,16 @@ def build(id,a,v,p):
     except Exception as e:
         (DATA/f'build-{id}.log').write_text(str(e));write("UPDATE images SET status='failed' WHERE id=?",(id,))
 
-def offline_after(inv): return 12 if inv.get("heartbeat_interval")==3 else 24
+def presence(d):
+    age=max(0,time.time()-d['seen'])
+    quick=(d['interval'] if 'interval' in d.keys() else json.loads(d['inventory']).get('heartbeat_interval'))==3
+    warn,limit=(6,10) if quick else (15,24)
+    return dict(age=age,warn=warn,limit=limit,status='离线' if age>=limit else '心跳延迟' if age>=warn else '在线')
+
 def terminal(device):
     if DEMO: raise ValueError('演示模式不连接真实设备')
     d=query('SELECT * FROM devices WHERE id=?',(device,))[0]; ip=str(ipaddress.ip_address(d['ip']))
-    if time.time()-d['seen']>offline_after(json.loads(d['inventory'])): raise ValueError('设备离线')
+    if presence(d)['status']=='离线': raise ValueError('设备离线')
     inv=json.loads(d['inventory'])
 
     key=inv.get('ssh_host_key','').split()
@@ -93,8 +104,12 @@ class Handler(BaseHTTPRequestHandler):
                 n=int(self.headers.get('Content-Length',0))
                 if n>16*1024*1024: return self.send({'error':'请求过大'},413)
                 b=json.loads(self.rfile.read(n) or b'{}')
+            if path=='/api/presence' and not post:
+                return self.send({d['id']:{**presence(d),'seen':d['seen']} for d in query("SELECT id,seen,json_extract(inventory,'$.heartbeat_interval') AS interval FROM devices")})
             if path=='/api/state' and not post:
-                return self.send({k:query('SELECT * FROM '+k+' ORDER BY '+('seen DESC' if k=='devices' else 'rowid DESC')) for k in ('images','routes','devices','scripts','workflows','jobs')})
+                snapshot={k:query('SELECT * FROM '+k+' ORDER BY '+('seen DESC' if k=='devices' else 'rowid DESC')) for k in ('images','routes','devices','scripts','workflows','jobs')}
+                for device in snapshot['devices']: device.update(presence(device))
+                return self.send(snapshot)
             if path=='/api/package-config' and not post:
                 local={}
                 for a in ('amd64','arm64'):
@@ -182,21 +197,78 @@ class Handler(BaseHTTPRequestHandler):
                 if b.get('id'): write('UPDATE scripts SET name=?,body=?,timeout=? WHERE id=?',(name,body,timeout,int(b['id'])))
                 else: write('INSERT INTO scripts(name,body,timeout) VALUES(?,?,?)',(name,body,timeout))
                 return self.send({'ok':True})
+            if path=='/api/remove' and post:
+                table=b['table']
+                if table not in ('jobs','devices','scripts','workflows'):
+                    raise ValueError('无效类型')
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    row=c.execute(f'SELECT * FROM {table} WHERE id=?',(b['id'],)).fetchone()
+                    if not row: raise ValueError('记录已删除，请刷新')
+                    if table=='devices':
+                        if row['seen']!=b['seen'] or presence(row)['status']!='离线':
+                            raise ValueError('设备已签到或仍在线，请刷新')
+                        c.execute("UPDATE jobs SET status='interrupted',updated=? WHERE device=? AND status='running' AND updated<?",(time.time(),row['id'],time.time()-3800))
+                        if c.execute("SELECT 1 FROM jobs WHERE device=? AND status IN ('queued','running')",(row['id'],)).fetchone():
+                            raise ValueError('设备仍有排队或运行中的任务，请先处理任务')
+                    elif table=='jobs':
+                        if row['created']!=b['created'] or row['status']!=b['status']:
+                            raise ValueError('任务状态已变化，请刷新')
+                        if row['status']=='running': raise ValueError('运行中不可删除')
+                        c.execute('DELETE FROM previews WHERE job=?',(row['id'],))
+                    else:
+                        if row['name']!=b['name']: raise ValueError('名称已变化，请刷新')
+                        if table=='scripts':
+                            refs=[w['name'] for w in c.execute('SELECT name,steps FROM workflows') if row['id'] in json.loads(w['steps'])]
+                            if refs: raise ValueError('请先从以下功能移除此脚本：'+'、'.join(refs))
+                    c.execute(f'DELETE FROM {table} WHERE id=?',(row['id'],))
+                return self.send({'ok':True})
             if path=='/api/workflow' and post:
                 steps=[int(x) for x in b['steps']]
-                if not b['name'].strip() or not steps or any(not query('SELECT id FROM scripts WHERE id=?',(s,)) for s in steps): raise ValueError('功能名称或步骤无效')
-                if b.get('id'): write('UPDATE workflows SET name=?,steps=? WHERE id=?',(b['name'],json.dumps(steps),int(b['id'])))
-                else: write('INSERT INTO workflows(name,steps) VALUES(?,?)',(b['name'],json.dumps(steps)))
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    if not b['name'].strip() or not steps or any(not c.execute('SELECT id FROM scripts WHERE id=?',(s,)).fetchone() for s in steps):
+                        raise ValueError('功能名称或步骤无效')
+                    if b.get('id'): c.execute('UPDATE workflows SET name=?,steps=? WHERE id=?',(b['name'],json.dumps(steps),int(b['id'])))
+                    else: c.execute('INSERT INTO workflows(name,steps) VALUES(?,?)',(b['name'],json.dumps(steps)))
                 return self.send({'ok':True})
             if path=='/api/dispatch' and post:
-                w=query('SELECT * FROM workflows WHERE id=?',(int(b['workflow']),))[0]
-                steps=[query('SELECT * FROM scripts WHERE id=?',(s,))[0] for s in json.loads(w['steps'])]
                 ids=list(dict.fromkeys(b['devices']))
+                jobs=[]
                 with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    if b.get('script'):
+                        row=c.execute('SELECT * FROM scripts WHERE id=?',(int(b['script']),)).fetchone()
+                        if not row: raise ValueError('脚本不存在')
+                        name,steps=row['name'],[dict(row)]
+                    else:
+                        w=c.execute('SELECT * FROM workflows WHERE id=?',(int(b['workflow']),)).fetchone()
+                        if not w: raise ValueError('功能不存在')
+                        name=w['name']
+                        steps=[dict(c.execute('SELECT * FROM scripts WHERE id=?',(s,)).fetchone()) for s in json.loads(w['steps'])]
                     for d in ids:
                         if not c.execute('SELECT 1 FROM devices WHERE id=?',(d,)).fetchone(): raise ValueError('未知设备')
-                        c.execute('INSERT INTO jobs(device,name,steps,status,results,created,updated) VALUES(?,?,?,?,?,?,?)',(d,w['name'],json.dumps(steps),'queued','[]',time.time(),time.time()))
-                return self.send({'count':len(ids)})
+                        created=time.time()
+                        jid=c.execute('UPDATE job_counter SET last=last+1 RETURNING last').fetchone()[0]
+                        c.execute('INSERT INTO jobs(id,device,name,steps,status,results,created,updated) VALUES(?,?,?,?,?,?,?,?)',(jid,d,name,json.dumps(steps),'queued','[]',created,created))
+                        if b.get('watch'):
+                            c.execute('INSERT INTO previews VALUES(?,?,?,?)',(jid,secrets.token_hex(16),0,''))
+                        jobs.append(dict(id=jid,device=d,created=created))
+                return self.send({'count':len(ids),'jobs':jobs})
+            if path=='/agent/preview' and post:
+                with db() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    row=c.execute("""SELECT j.results FROM jobs j JOIN devices d ON j.device=d.id
+                        JOIN previews p ON p.job=j.id WHERE j.id=? AND j.device=? AND d.ip=?
+                        AND j.status='running' AND p.key=?""",(int(b['job']),b['device'],self.client_address[0],b['key'])).fetchone()
+                    if not row or len(json.loads(row['results']))!=int(b['index']):
+                        raise ValueError('任务或步骤已失效')
+                    c.execute('UPDATE previews SET idx=?,output=? WHERE job=?',(int(b['index']),str(b['output'])[-16000:],int(b['job'])))
+                return self.send({'ok':True})
+            if path=='/api/output' and not post:
+                rows=query("""SELECT j.id,j.device,j.created,j.status,j.name,j.results,p.output,p.idx
+                    FROM jobs j LEFT JOIN previews p ON p.job=j.id WHERE j.id=?""",(int(q['id'][0]),))
+                return self.send(rows[0] if rows else None)
             if path=='/agent/checkin' and post:
                 inv=b.get('inventory');ip=str(ipaddress.ip_address(self.client_address[0]))
                 if inv is None:
@@ -220,7 +292,14 @@ class Handler(BaseHTTPRequestHandler):
                     j=c.execute("SELECT * FROM jobs WHERE device=? AND status='queued' AND NOT EXISTS(SELECT 1 FROM jobs WHERE device=? AND status='running') ORDER BY id LIMIT 1",(d,d)).fetchone()
                     if b.get('busy'): j=None
                     if j: c.execute("UPDATE jobs SET status='running',updated=? WHERE id=?",(time.time(),j['id']))
-                return self.send({'device':d,'job':{'id':j['id'],'steps':json.loads(j['steps'])} if j else None})
+                    job=None
+                    if j:
+                        job={'id':j['id'],'steps':json.loads(j['steps'])}
+                        stream=c.execute('SELECT key FROM previews WHERE job=?',(j['id'],)).fetchone()
+                        if stream:
+                            for idx,step in enumerate(job['steps']):
+                                step['body']=wrap(step['body'],j['id'],d,stream['key'],idx)
+                return self.send({'device':d,'job':job})
             if path=='/agent/result' and post:
                 with db() as c:
                     c.execute('BEGIN IMMEDIATE')
@@ -231,6 +310,7 @@ class Handler(BaseHTTPRequestHandler):
                     if idx!=len(results): raise ValueError('步骤顺序错误')
                     rc=int(b['rc']);results.append({'index':idx,'rc':rc,'output':str(b['output'])[:60000]})
                     status='failed' if rc else 'success' if len(results)==len(json.loads(j['steps'])) else 'running'
+                    if status!='running': c.execute('DELETE FROM previews WHERE job=?',(j['id'],))
                     c.execute('UPDATE jobs SET status=?,results=?,updated=? WHERE id=?',(status,json.dumps(results),time.time(),j['id']))
                 return self.send({'ok':True})
             if path=='/api/terminal' and post: return self.send(terminal(b['device']))

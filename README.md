@@ -1,10 +1,19 @@
-# PXE Fleet 管理控制台 0.4
+# PXE Fleet 管理控制台 0.4.1
 
 面向隔离的硬件实验网。Python 3 + python3-websockets + SQLite + 原生 HTML/CSS/JS；管理端需要 root（运行 live-build），无 Node/npm 或 Python pip 运行依赖。现有 DHCP/TFTP/Nginx 不需重建。
 
-## v0.4 升级指南
+## v0.4.1 · 任务输出和设备清理
 
-适用于 v0.3.2 标准安装。解压到独立目录，在解压出的 pxe-console 目录运行 `sudo bash upgrade.sh`。提前结束终端并等待编译、任务完成。升级会重启服务，先检查 Debian python3-websockets 依赖，缺少时需要能访问 APT 源。备份程序与数据库至 /root/pxe-console-backup-时间戳。保留 /etc/pxe-console、数据库、厂商包和已发布镜像。若自行改过 /opt/pxe-console 中的程序或构建脚本，请先核对本地修改，程序文件将被替换。
+- 设备管理 → 下发任务。可以直接选单个脚本或选一个功能。默认只保存执行记录。可为每台机器新建只读输出终端，单机也可关联同一设备空闲的 SSH 标签，在右侧查看输出。脚本由 Agent 执行一次，SSH 的当前目录、环境变量、交互输入及 Ctrl+C 不会传给任务。关闭面板、断开 SSH 不取消任务。
+- 关联时自动给 Bash 步骤附加临时输出转发器。沿用 v0.4 标准镜像内的 Python 3 和 /etc/pxe-agent.json，无需重建。正常网络下约每秒更新，程序自身缓冲仍可能延迟输出。运行时预览最后 16000 字符，最终按原 Agent 每步保存末尾 60000 字符。刷新整个网页后从执行记录查看结果。输出经过 Agent 通道，仅在可信隔离网使用。
+- 执行记录支持删除历史和取消排队，运行中禁止删除。功能删除保留已下发步骤快照。脚本被引用时需先编辑或删除对应功能。
+- 设备列表每 2 秒独立刷新心跳，服务端计算签到时间差。3 秒心跳的 Agent 在 6 秒未签到时显示延迟，10 秒离线，旧版分别为 15 和 24 秒。浏览器持续拿不到新状态时显示未知。此处反映 Agent 签到，不测试 ICMP 或 SSH。
+- 离线行可手动删除。仍有排队或运行中任务时阻止删除，超出原有 3800 秒超时的运行记录可标记为中断。保留历史记录，客户端再上线时重新注册。删除仅清理数据库，不操作机器。
+- 升级自动新增 previews、job_counter 两张表。推荐从 v0.4 升级，步骤与下文相同。
+
+## 升级指南
+
+适用于 v0.3.2 和 v0.4 标准安装。解压到独立目录，在解压出的 pxe-console 目录运行 `sudo bash upgrade.sh`。提前结束终端并等待编译、任务完成。升级会重启服务，先检查 Debian python3-websockets 依赖，缺少时需要能访问 APT 源。备份程序与数据库至 /root/pxe-console-backup-时间戳。保留 /etc/pxe-console、数据库、厂商包和已发布镜像。若自行改过 /opt/pxe-console 中的程序或构建脚本，请先核对本地修改，程序文件将被替换。
 
 升级后强制刷新页面。已有配置管理公钥且能上报 SSH 主机公钥的 Agent 镜像可直接连接。若客户端来自旧的静态 boot.ipxe，请先核对 /proc/cmdline、pxe-agent 服务及实际镜像版本。无需为本次升级修改 DHCP、TFTP 或当前下发路由。
 
@@ -12,7 +21,7 @@
 - 同一设备可多次打开终端，拖动分隔条调整高度。切换管理页和收起面板保留会话。点击重连新建 Shell，不重放上次输入。刷新、关闭页面或退出会断开连接。
 - 选中文字后点击复制，粘贴可用浏览器粘贴菜单。终端 Ctrl+C 发送中断。服务限制 24 个活动会话，连接票据有效 20 秒、单次使用。连续一小时无键盘输入会断开，即使任务仍在输出。长任务建议使用 tmux（需自行安装）。
 - 现有 HTTP 8088 对应 ws 明文链路，仅用于隔离网。Windows 可使用 `ssh -N -L 127.0.0.1:18088:192.168.254.10:8088 geng@192.168.254.10` 后访问 http://127.0.0.1:18088/。可选 HTTPS 反代见 examples/console-tls.conf，配置受信证书与域名后启用，前端自动使用 WSS。原 HTTP 入口仍须限制访问。不要把令牌写入 URL。
-- 手动回退程序时先停止服务，将备份 program/ 的内容复制回 /opt/pxe-console/，再启动服务。本次无数据库结构变更，通常无需恢复数据库。
+- 手动回退程序时先停止服务，将备份 program/ 的内容复制回 /opt/pxe-console/，再启动服务。旧版不使用新增的两张表。
 - 本地静态依赖为 @xterm/xterm 6.0.0 和 @xterm/addon-fit 0.11.0，授权文件位于 static/LICENSE-*。运行不依赖 CDN 或 npm。
 - 测试命令为 python3 test_api.py、python3 test_manifest.py、node test_hardware.js。可选 python3 test_terminal.py 需要普通用户、Chromium、Playwright、AsyncSSH、websockets 14.2+ 和 OpenSSH 客户端，测试仅监听回环地址，使用临时密钥和独立数据库。可设置 CHROMIUM 指定浏览器路径。
 

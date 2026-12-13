@@ -108,7 +108,7 @@ function run(action) {
   if (action === "refresh") return refresh();
   if (action === "about")
     return modal(
-      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.4 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
+      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.4.1 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
     );
   if (action === "dock") return toggleDock();
   if (["build", "import"].includes(action)) {
@@ -152,7 +152,7 @@ $("modal").oncancel = (e) => {
   if ($("key")) e.preventDefault();
 };
 function fit() {
-  if (!active || dock.hidden || !active.screen.clientWidth) return;
+  if (!active || active.outputOnly || dock.hidden || !active.screen.clientWidth) return;
   active.fit.fit();
 }
 new ResizeObserver(fit).observe($("screens"));
@@ -171,7 +171,7 @@ function activate(s) {
   updateTabs();
   s.tab.scrollIntoView({ block: "nearest", inline: "nearest" });
   fit();
-  s.term.focus();
+  if (!s.outputOnly) s.term.focus();
 }
 function closeSession(s) {
   sessions.delete(s);
@@ -235,12 +235,14 @@ async function connect(s) {
     }
   }
 }
-function ssh(id) {
+function ssh(id, outputOnly = false) {
   const d = state.devices.find((x) => x.id === id);
   if (!d) return;
   const s = {
     id,
+    outputOnly,
     name: d.ip + " #" + ++serial,
+    status: outputOnly ? "任务输出" : "连接中",
     term: new Terminal({
       cursorBlink: true,
       fontSize: 14,
@@ -252,7 +254,7 @@ function ssh(id) {
   };
   s.tab = document.createElement("div");
   s.tab.innerHTML = '<button></button><button aria-label="关闭终端">×</button>';
-  s.tab.title = "root@" + d.ip + " / " + d.serial;
+  s.tab.title = (outputOnly ? "任务输出 " : "root@") + d.ip + " / " + d.serial;
   s.label = s.tab.firstChild;
   s.label.onclick = () => activate(s);
   s.tab.lastChild.onclick = () => closeSession(s);
@@ -262,7 +264,10 @@ function ssh(id) {
   sessions.add(s);
   dock.hidden = false;
   s.term.loadAddon(s.fit);
-  s.term.open(s.screen);
+  const host = document.createElement("div");
+  host.className = "shell";
+  s.screen.append(host);
+  s.term.open(host);
   s.term.onResize(() => resize(s));
   s.term.onData((text) => {
     if (s.socket?.readyState !== 1) return;
@@ -278,10 +283,11 @@ function ssh(id) {
     return !(e.ctrlKey && e.shiftKey && e.code === "KeyV");
   });
   activate(s);
-  connect(s);
+  if (!outputOnly) connect(s);
+  return s;
 }
 async function copySelection() {
-  const text = active?.term.getSelection();
+  const text = window.getSelection()?.toString() || active?.term.getSelection();
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
@@ -292,7 +298,7 @@ async function copySelection() {
     area.select();
     document.execCommand("copy");
     area.remove();
-    active.term.focus();
+    if (!active.outputOnly) active.term.focus();
   }
 }
 $("copy").onclick = copySelection;
@@ -300,12 +306,12 @@ $("toggle").onclick = $("collapse").onclick = toggleDock;
 $("retry").onclick = () => {
   active.term.reset();
   connect(active);
-  active.term.focus();
+  if (!active.outputOnly) active.term.focus();
 };
 $("maximize").onclick = () => {
   $("maximize").textContent = dock.classList.toggle("max") ? "还原" : "最大化";
   fit();
-  active.term.focus();
+  if (!active.outputOnly) active.term.focus();
 };
 const split = $("split");
 split.onpointerdown = (e) => split.setPointerCapture(e.pointerId);
@@ -319,6 +325,127 @@ split.onkeydown = (e) => {
 window.addEventListener("pagehide", () => {
   for (const s of sessions) closeSession(s);
 });
+function elapsed(d) {
+  const sec = Math.floor(age(d));
+  return sec < 60
+    ? sec + " 秒前"
+    : sec < 3600
+      ? Math.floor(sec / 60) + " 分钟前"
+      : sec < 86400
+        ? Math.floor(sec / 3600) + " 小时前"
+        : Math.floor(sec / 86400) + " 天前";
+}
+function paintPresence() {
+  if (!state.devices) return;
+  const map = new Map(state.devices.map((d) => [d.id, d]));
+  for (const el of document.querySelectorAll("[data-health],[data-age],[data-offline]")) {
+    const d = map.get(el.dataset.health || el.dataset.age || el.dataset.offline);
+    if (!d) continue;
+    if (el.dataset.health) el.innerHTML = status(health(d));
+    else if (el.dataset.age) {
+      el.textContent = elapsed(d);
+      el.title = date(d.seen);
+    } else el.hidden = health(d) !== "离线";
+  }
+  const n = $("content").querySelector(".cards .card:nth-child(2) .metric");
+  if (n && page === "devices") n.textContent = state.devices.filter(online).length;
+  updateStatus();
+}
+let checking = false;
+async function checkPresence() {
+  if (!state.devices || !token || checking) return;
+  checking = true;
+  try {
+    const rows = await api("presence");
+    for (const d of state.devices || []) {
+      const r = rows[d.id];
+      if (r && r.seen >= d.seen) Object.assign(d, r, { received: performance.now() });
+    }
+    paintPresence();
+  } catch {
+    /* Stale data becomes unknown instead of staying green. */
+  } finally {
+    checking = false;
+  }
+}
+setInterval(paintPresence, 1000);
+setInterval(checkPresence, 2000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    paintPresence();
+    checkPresence();
+  }
+});
+function watchJob(j, existing) {
+  const s = existing || ssh(j.device, true);
+  if (!s) return;
+  s.watching = true;
+  s.screen.querySelector(".output")?.remove();
+  const panel = document.createElement("section");
+  panel.className = "output";
+  panel.innerHTML = "<div><strong></strong><button>关闭输出</button></div><pre></pre>";
+  const title = panel.querySelector("strong"),
+    pre = panel.querySelector("pre");
+  title.textContent = "任务 #" + j.id + " · 等待领取";
+  panel.querySelector("button").onclick = () => {
+    s.watching = false;
+    if (s.outputOnly) closeSession(s);
+    else {
+      panel.remove();
+      fit();
+    }
+  };
+  if (s.outputOnly) s.screen.querySelector(".shell").hidden = true;
+  s.screen.append(panel);
+  activate(s);
+  async function poll() {
+    if (!sessions.has(s) || !panel.isConnected) return;
+    try {
+      const row = await api("output?id=" + j.id);
+      if (!row || row.created !== j.created || row.device !== s.id) {
+        title.textContent = "执行记录已删除";
+        pre.textContent = "";
+        s.watching = false;
+        return;
+      }
+      const results = JSON.parse(row.results);
+      const label = {
+        queued: "等待领取",
+        running: "运行中",
+        success: "成功",
+        failed: "失败",
+        interrupted: "中断",
+      }[row.status];
+      title.textContent = "#" + row.id + " · " + row.name + " · " + label;
+      if (s.outputOnly) {
+        s.status = label;
+        updateTabs();
+      }
+      const lines = results.map((r) => "[步骤 " + (r.index + 1) + " · exit " + r.rc + "]\n" + r.output);
+      if (row.status === "running")
+        lines.push(
+          "[步骤 " +
+            (results.length + 1) +
+            "]\n" +
+            ((row.idx === results.length && row.output) || "等待输出…"),
+        );
+      const text = lines.join("\n").replace(/\x1b\[[0-9;]*m/g, "");
+      if (text !== pre.textContent) {
+        const follow = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 32;
+        pre.textContent = text;
+        if (follow) pre.scrollTop = pre.scrollHeight;
+      }
+      if (!["queued", "running"].includes(row.status)) {
+        s.watching = false;
+        return;
+      }
+    } catch {
+      title.textContent = "连接中断，正在重试…";
+    }
+    setTimeout(poll, 700);
+  }
+  poll();
+}
 if (token) refresh();
 else login();
 setInterval(() => {

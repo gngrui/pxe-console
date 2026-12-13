@@ -614,3 +614,55 @@ dialog:has(#key) #closeModal {
   margin-left: auto;
   min-width: 82px;
 }
+#screens > div {
+  display: flex;
+  gap: 10px;
+}
+.shell,
+.output {
+  min-width: 0;
+  flex: 1;
+}
+#screens > div:has(.output) .shell:has(.xterm) {
+  min-width: 0;
+}
+.output {
+  display: flex;
+  flex-direction: column;
+  color: #e7eff7;
+  border-left: 1px solid #546776;
+  padding-left: 8px;
+}
+.output > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.output strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: #a1d6ff;
+}
+.output pre {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 0;
+}
+[data-age] {
+  white-space: nowrap;
+  color: inherit;
+}
+[data-health] {
+  white-space: nowrap;
+}
+.output button {
+  color: #182736;
+}
+.pill.late {
+  color: #946000;
+}

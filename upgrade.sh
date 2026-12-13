@@ -31,7 +31,7 @@ restore_program() {
     echo "Upgrade failed. Previous program restored from $BACKUP" >&2
 }
 trap restore_program EXIT
-cp -a "$SRC"/{server.py,terminal.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} "$DEST/"
+cp -a "$SRC"/{server.py,terminal.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} "$DEST/"
 bash "$SRC/install-vendor-packages.sh" "$SRC" "$DEST"
 chmod +x "$DEST/build-image.sh"
 systemctl start pxe-console
