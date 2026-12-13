@@ -1,6 +1,20 @@
-# PXE Fleet 管理控制台 0.3.2
+# PXE Fleet 管理控制台 0.4
 
-面向隔离的硬件实验网。Python 3 标准库 + SQLite + 原生 HTML/CSS/JS；管理端需要 root（运行 live-build），无 Node/npm 或 Python pip 运行依赖。现有 DHCP/TFTP/Nginx 不需重建。
+面向隔离的硬件实验网。Python 3 + python3-websockets + SQLite + 原生 HTML/CSS/JS；管理端需要 root（运行 live-build），无 Node/npm 或 Python pip 运行依赖。现有 DHCP/TFTP/Nginx 不需重建。
+
+## v0.4 升级指南
+
+适用于 v0.3.2 标准安装。解压到独立目录，在解压出的 pxe-console 目录运行 `sudo bash upgrade.sh`。提前结束终端并等待编译、任务完成。升级会重启服务，先检查 Debian python3-websockets 依赖，缺少时需要能访问 APT 源。备份程序与数据库至 /root/pxe-console-backup-时间戳。保留 /etc/pxe-console、数据库、厂商包和已发布镜像。若自行改过 /opt/pxe-console 中的程序或构建脚本，请先核对本地修改，程序文件将被替换。
+
+升级后强制刷新页面。已有配置管理公钥且能上报 SSH 主机公钥的 Agent 镜像可直接连接。若客户端来自旧的静态 boot.ipxe，请先核对 /proc/cmdline、pxe-agent 服务及实际镜像版本。无需为本次升级修改 DHCP、TFTP 或当前下发路由。
+
+- 工具栏按当前行打开 SSH，双击设备查看硬件，右键菜单仅操作该行。批量下发前核对弹窗列出的 IP 和序列号。
+- 同一设备可多次打开终端，拖动分隔条调整高度。切换管理页和收起面板保留会话。点击重连新建 Shell，不重放上次输入。刷新、关闭页面或退出会断开连接。
+- 选中文字后点击复制，粘贴可用浏览器粘贴菜单。终端 Ctrl+C 发送中断。服务限制 24 个活动会话，连接票据有效 20 秒、单次使用。连续一小时无键盘输入会断开，即使任务仍在输出。长任务建议使用 tmux（需自行安装）。
+- 现有 HTTP 8088 对应 ws 明文链路，仅用于隔离网。Windows 可使用 `ssh -N -L 127.0.0.1:18088:192.168.254.10:8088 geng@192.168.254.10` 后访问 http://127.0.0.1:18088/。可选 HTTPS 反代见 examples/console-tls.conf，配置受信证书与域名后启用，前端自动使用 WSS。原 HTTP 入口仍须限制访问。不要把令牌写入 URL。
+- 手动回退程序时先停止服务，将备份 program/ 的内容复制回 /opt/pxe-console/，再启动服务。本次无数据库结构变更，通常无需恢复数据库。
+- 本地静态依赖为 @xterm/xterm 6.0.0 和 @xterm/addon-fit 0.11.0，授权文件位于 static/LICENSE-*。运行不依赖 CDN 或 npm。
+- 测试命令为 python3 test_api.py、python3 test_manifest.py、node test_hardware.js。可选 python3 test_terminal.py 需要普通用户、Chromium、Playwright、AsyncSSH、websockets 14.2+ 和 OpenSSH 客户端，测试仅监听回环地址，使用临时密钥和独立数据库。可设置 CHROMIUM 指定浏览器路径。
 
 ## 部署（Debian Trixie）
 
@@ -31,7 +45,7 @@ sudo cp /var/www/html/boot-managed.ipxe /var/www/html/boot.ipxe
 - SQLite 表：images、routes、devices、scripts、workflows、jobs。
 - 硬盘：lsblk JSON（设备路径、SN、型号、固件、容量、HCTL、WWN、接口、旋转属性）、smartctl -x -j、nvme list；网卡：MAC、速率、ethtool 驱动/固件；内存：dmidecode type 17 含插槽、容量、SN、料号；CPU、PCI、DMI、BMC；BIOS 参数：Linux firmware-attributes 中可读的 current_value；RAID：检测已安装的 storcli/perccli/ssacli/arcconf，并采集物理盘、逻辑盘和控制器（具体支持依赖厂商工具）。
 - 厂商 RAID CLI 不在默认 Debian 包中，需自行取得合法的 amd64/arm64 包，修改 build-image.sh 在 live-build 的 config/packages.chroot 放入对应 deb，或在构建内添加厂商软件源。硬件 RAID 下 lsblk 通常只呈现逻辑盘，不能把逻辑盘 SN 当物理盘 SN。BIOS 完整参数/网卡 SN 依硬件、驱动及厂商接口而异；无法读取的字段不伪造。
-- SSH：生成管理服务器独立密钥，镜像注入公钥，v0.2 同时启用实验室密码登录；每次启动生成独立 SSH host key，Agent 上报其公钥，管理 server 校验该公钥后建立 PTY。网页提供文本命令输入、实时输出、Ctrl+C；不实现全屏 vim/top 的终端仿真。
+- SSH：生成管理服务器独立密钥，镜像注入公钥，v0.2 同时启用实验室密码登录；每次启动生成独立 SSH host key，Agent 上报其公钥，管理 server 校验该公钥后建立 PTY。网页通过 xterm.js 和 WebSocket 逐键收发，支持 ANSI、窗口调整和全屏应用。
 - 本版本只面向可信隔离实验网：HTTP 明文，镜像内嵌共享 Agent token（能访问 squashfs 的人可以提取），管理端为单管理员并可执行任意 root 命令。不得暴露公网或不可信网络，使用防火墙限制 8088；生产化应拆分 root 构建服务与 web 用户，HTTPS、每设备凭据、RBAC、审计和任务恢复。
 - 没有取消/自动重试已运行任务；重启管理服务标记中断；网络故障后可能出现实际命令已经成功但结果未保存的情况，请人工核实，避免自动重跑危险命令。
 - 未验证真实 live-build、ARM64、iPXE/UEFI、物理 RAID 工具及真实 SSH。x86→arm64 使用用户原脚本 QEMU 参数，需在实体构建机验证 binfmt 注册及 arm64 镜像支持情况。旧 BIOS i386 iPXE 默认分配 amd64 内核，要求目标 CPU 为 64 位。

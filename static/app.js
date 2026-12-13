@@ -1,76 +1,832 @@
-let token=sessionStorage.getItem('pxe-token')||'', state={},page='devices', selected=new Set(), terminal=null, timer=null, search='';
-const $=id=>document.getElementById(id);
-const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const obj=x=>{try{return JSON.parse(x)}catch{return {}}};
-const online=d=>now()-d.seen<(obj(d.inventory).heartbeat_interval===3?12:24);
-const now=()=>Date.now()/1000, date=x=>new Date(x*1000).toLocaleString();
-const status=x=>'<span class="pill '+(['ready','success','在线'].includes(x)?'good':['failed','interrupted','离线'].includes(x)?'bad':'')+'">'+esc(x)+'</span>';
-const titles={devices:'设备管理',images:'镜像管理',scripts:'脚本库',workflows:'功能编排',jobs:'执行记录'};
-async function api(path,data){let r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});let j=await r.json();if(!r.ok)throw Error(j.error||r.status);return j}
-function notice(x){$('notice').textContent=x||''}
-async function refresh(){try{state=await api('state');$('connection').textContent='● 已连接';if(document.activeElement!==$('search')||!$('search'))render();notice('')}catch(e){notice(e.message);if(e.message==='未授权')login()}}
-function login(){modal('<h2>连接管理控制台</h2><p>输入管理员访问令牌（安装时生成）。</p><input id="key" type="password" placeholder="访问令牌"><button class="primary" id="signin">登录</button>');$('signin').onclick=()=>{token=$('key').value;sessionStorage.setItem('pxe-token',token);$('modal').close();refresh()}}
-function modal(html,wide=false){let body=$('dialogContent'),foot=$('dialogFooter');body.innerHTML=html;foot.replaceChildren();$('modal').classList.toggle('wide',wide);let title=body.querySelector('h2');$('dialogTitle').textContent=title?.textContent||'详情';title?.remove();let save=body.querySelector('#save');if(save){let cancel=document.createElement('button');cancel.textContent='取消';cancel.onclick=()=>$('modal').close();foot.append(cancel,save);if(body.lastElementChild?.tagName==='P'&&!body.lastElementChild.textContent.trim())body.lastElementChild.remove()}foot.hidden=!foot.children.length;if(!$('modal').open)$('modal').showModal()}
-async function action(path,data){try{let result=await api(path,data);$('modal').close();await refresh();if(result.warning)notice(result.warning)}catch(e){notice(e.message);alert(e.message)}}
-const metric=(name,value)=>'<div class="card"><small>'+name+'</small><div class="metric">'+value+'</div></div>';
-function table(cols,rows){return '<div class="tablewrap"><table><thead><tr>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>'}
-const tr=c=>'<tr>'+c.map(x=>'<td>'+x+'</td>').join('')+'</tr>';
-function render(){if(!state.devices)return;$('title').textContent=titles[page];document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));let h='';
-if(page==='devices'){let ds=state.devices.filter(d=>(d.ip+' '+d.serial+' '+d.inventory).toLowerCase().includes(search.toLowerCase()));h='<div class="cards">'+metric('已识别设备',state.devices.length)+metric('在线设备',state.devices.filter(d=>online(d)).length)+metric('镜像版本',state.images.length)+metric('待执行任务',state.jobs.filter(j=>j.status==='queued').length)+'</div><div class="panel"><div class="toolbar"><input id="search" placeholder="搜索 IP / SN / 型号" value="'+esc(search)+'"><button id="all">选中显示设备</button><button id="dispatch" class="primary">下发功能（'+selected.size+'）</button></div>'+table(['选择','状态','IP 地址','整机 SN','型号','镜像','硬盘','操作'],ds.map(d=>{let i=obj(d.inventory);return tr(['<input type="checkbox" data-check="'+d.id+'" '+(selected.has(d.id)?'checked':'')+'>',status(online(d)?'在线':'离线'),esc(d.ip),esc(d.serial),esc(i.model),esc(i.image),(i.disks?.blockdevices||[]).filter(x=>x.type==='disk').length,'<button data-detail="'+d.id+'">硬件详情</button><button data-ssh="'+d.id+'">SSH</button>'])}))+(!ds.length?'<div class="empty">暂无设备，等待 PXE Client 注册。</div>':'')+'</div>'}
-if(page==='images'){h='<div class="cards">'+['amd64','arm64'].map(a=>metric(a+' 当前下发',esc(state.routes.find(r=>r.arch===a)?.version||'未设置'))).join('')+'</div><div class="panel"><div class="toolbar"><button class="primary" id="build">＋ 构建版本</button><button id="import">导入已有版本</button></div>'+table(['架构','版本','状态','创建时间','操作'],state.images.map(i=>{let active=state.routes.some(r=>r.arch===i.arch&&r.version===i.version);return tr([esc(i.arch),'<strong>'+esc(i.version)+'</strong>',status(i.status)+(active?' <span class="pill good">下发中</span>':''),date(i.created),'<div class="row-actions"><button data-packages="'+i.id+'" '+(i.status==='ready'?'':'disabled')+'>软件包</button><button data-log="'+i.id+'">日志</button>'+(active?'<button data-deactivate="'+i.id+'">停用</button>':i.status==='ready'?'<button data-activate="'+i.id+'">启用</button>':'')+'<button class="danger" data-delete="'+i.id+'" '+(active||i.status==='building'?'disabled title="请先停用版本或等待构建结束"':'')+'>删除</button></div>'])}))+'</div>'}
-if(page==='scripts'){h='<div class="panel"><div class="toolbar"><button class="primary" id="newScript">＋ 新建脚本</button></div>'+table(['名称','超时','命令预览','操作'],state.scripts.map(s=>tr([esc(s.name),s.timeout+' 秒',esc(s.body.slice(0,70)),'<button data-script="'+s.id+'">编辑</button>'])))+'</div>'}
-if(page==='workflows'){h='<div class="panel"><div class="toolbar"><button class="primary" id="newWorkflow">＋ 新建功能</button></div>'+table(['名称','执行顺序','操作'],state.workflows.map(w=>tr([esc(w.name),obj(w.steps).map(id=>esc(state.scripts.find(s=>s.id===id)?.name||id)).join(' → '),'<button data-workflow="'+w.id+'">编辑</button>'])))+'</div>'}
-if(page==='jobs'){h='<div class="panel">'+table(['任务','设备','状态','创建时间','操作'],state.jobs.map(j=>tr([esc(j.name),esc(state.devices.find(d=>d.id===j.device)?.ip||j.device),status(j.status),date(j.created),'<button data-job="'+j.id+'">查看结果</button>'])))+'</div>'}
-$('content').innerHTML=h;
-if($('search')){$('search').onchange=e=>{search=e.target.value;render()};$('all').onclick=()=>{document.querySelectorAll('[data-check]').forEach(c=>selected.add(c.dataset.check));render()};$('dispatch').onclick=dispatch}
-document.querySelectorAll('[data-check]').forEach(c=>c.onchange=()=>{c.checked?selected.add(c.dataset.check):selected.delete(c.dataset.check);$('dispatch').textContent='下发功能（'+selected.size+'）'});
-const bind=(sel,fn)=>document.querySelectorAll('[data-'+sel+']').forEach(b=>b.onclick=()=>fn(b.dataset[sel]));
-bind('packages',id=>imagePackages(state.images.find(x=>x.id==id)));bind('delete',id=>{let i=state.images.find(x=>x.id==id);modal('<h2>删除镜像版本</h2><p>将永久删除 '+esc(i.arch)+' / '+esc(i.version)+' 的已发布镜像文件及版本记录。构建日志保留。</p><label>输入版本号确认</label><input id="confirmVersion" autocomplete="off"><button class="danger" id="save">永久删除</button>');$('save').onclick=()=>action('delete-image',{arch:i.arch,version:i.version,confirm:$('confirmVersion').value})});bind('deactivate',id=>{let i=state.images.find(x=>x.id==id);if(confirm('停用后该架构将无法 PXE 启动，确定停用？'))action('deactivate',i)});bind('detail',id=>detail(state.devices.find(d=>d.id===id)));bind('ssh',ssh);bind('log',async id=>{try{modal('<h2>构建日志</h2><pre>'+esc((await api('log?id='+id)).log)+'</pre>')}catch(e){notice(e.message)}});bind('activate',id=>{let i=state.images.find(i=>i.id==id);if(confirm('切换 '+i.arch+' 默认下发版本至 '+i.version+'？'))action('activate',i)});bind('script',id=>script(state.scripts.find(s=>s.id==id)));bind('workflow',id=>workflow(state.workflows.find(w=>w.id==id)));bind('job',id=>{let j=state.jobs.find(j=>j.id==id);modal('<h2>'+esc(j.name)+'</h2>'+status(j.status)+obj(j.results).map(r=>'<h3>步骤 '+(r.index+1)+' / exit '+r.rc+'</h3><pre>'+esc(r.output)+'</pre>').join(''))});
-if($('build')){$('build').onclick=()=>image(false);$('import').onclick=()=>image(true)}if($('newScript'))$('newScript').onclick=()=>script();if($('newWorkflow'))$('newWorkflow').onclick=()=>workflow();
+let token = sessionStorage.getItem("pxe-token") || "",
+  state = {},
+  page = "devices",
+  selected = new Set(),
+  search = "";
+const $ = (id) => document.getElementById(id);
+const esc = (x) =>
+  String(x ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+const obj = (x) => {
+  try {
+    return JSON.parse(x);
+  } catch {
+    return {};
+  }
+};
+const online = (d) => now() - d.seen < (obj(d.inventory).heartbeat_interval === 3 ? 12 : 24);
+const now = () => Date.now() / 1000,
+  date = (x) => new Date(x * 1000).toLocaleString();
+const status = (x) =>
+  '<span class="pill ' +
+  (["ready", "success", "在线"].includes(x)
+    ? "good"
+    : ["failed", "interrupted", "离线"].includes(x)
+      ? "bad"
+      : "") +
+  '">' +
+  esc(x) +
+  "</span>";
+const titles = {
+  devices: "设备管理",
+  images: "镜像管理",
+  scripts: "脚本库",
+  workflows: "功能编排",
+  jobs: "执行记录",
+};
+async function api(path, data) {
+  let r = await fetch("/api/" + path, {
+    method: data === undefined ? "GET" : "POST",
+    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: data === undefined ? undefined : JSON.stringify(data),
+  });
+  let j = await r.json();
+  if (!r.ok) throw Error(j.error || r.status);
+  return j;
 }
-async function imagePackages(i){try{let p=await api('image-packages?arch='+encodeURIComponent(i.arch)+'&version='+encodeURIComponent(i.version));modal('<h2>软件包 · '+esc(i.version)+' / '+esc(i.arch)+'</h2><p>'+ (p.legacy?'旧版或导入镜像：历史默认工具清单未保存，以下完整列表来自镜像实际安装记录。':'已从最终镜像验证的软件包，含基础、额外及本地 DEB。')+'</p><div class="cards">'+metric('实际安装总数',p.installed.length)+metric('已识别指定包',p.requested.length)+'</div><h3>指定安装的软件包</h3>'+table(['来源','软件包','版本','架构'],p.requested.map(x=>tr([esc(x.source),esc(x.name),esc(x.version),esc(x.arch)])))+(p.missing.length?'<p class="hw-muted">未安装：'+esc(p.missing.join(', '))+'</p>':'')+'<details><summary>完整 Debian 软件包（含依赖）</summary>'+table(['软件包','版本','架构'],p.installed.map(x=>tr([esc(x.name),esc(x.version),esc(x.arch)])))+'</details><div class="toolbar"><button id="packageExport">导出软件包 JSON</button></div>',true);$('packageExport').onclick=()=>downloadFile('packages-'+i.arch+'-'+i.version+'.json',JSON.stringify(p,null,2),'application/json')}catch(e){notice(e.message);alert(e.message)}}
-async function image(importing){let config;try{if(!importing)config=await api('package-config')}catch(e){return notice(e.message)}
- modal('<h2>'+ (importing?'导入已有版本':'构建镜像版本')+'</h2><label>架构</label><select id="arch"><option>amd64</option><option>arm64</option></select><label>版本号</label><input id="ver" placeholder="例如 v0.3">'+(importing?'<p>请先将三个镜像文件放入 live/架构/versions/版本号/。</p>':'<label>默认工具（自动安装）</label><div class="package-tags">'+config.base.map(x=>'<span class="pill">'+esc(x)+'</span>').join('')+'</div><label>本地 DEB / StorCLI（按架构）</label><div id="localPackages"></div><label>额外软件包（可选）</label><textarea id="packages" placeholder="htop fio sysstat&#10;tcpdump&#10;iperf3"></textarea><p class="hw-muted">填写 Debian 软件包名，空格或换行分隔，例如 htop fio sysstat。无需 apt install、逗号或 .deb 文件名。留空仅安装默认工具和本地 DEB。</p>')+'<button class="primary" id="save">确认</button>');
- function showLocal(){if(importing)return;let a=$('arch').value,list=config.local[a],ok=list.some(x=>x.valid&&/^storcli2/i.test(x.name||''))&&list.some(x=>x.valid&&/^storcli(?!2)/i.test(x.name||''));$('localPackages').innerHTML=list.map(x=>'<div>'+esc(x.name||x.file)+' · '+esc(x.version||'')+' '+status(x.valid?'ready':'failed')+'</div>').join('')+(ok?'':'<p class="hw-muted">缺少 '+a+' StorCLI 或 StorCLI2 DEB。请将厂商安装包放入 /opt/pxe-console/packages/'+a+'/ 后重新打开构建窗口。</p>');$('save').disabled=!ok||list.some(x=>!x.valid)}
- $('arch').onchange=showLocal;showLocal();$('save').onclick=()=>action(importing?'import':'build',{arch:$('arch').value,version:$('ver').value,packages:$('packages')?.value||''})}
-function script(s={}){modal('<h2>脚本定义</h2><label>名称</label><input id="name" value="'+esc(s.name)+'"><label>超时（秒）</label><input id="timeout" type="number" min="1" max="3600" value="'+(s.timeout||60)+'"><label>Bash 脚本（以 root 执行）</label><textarea id="body" rows="10">'+esc(s.body)+'</textarea><button class="primary" id="save">保存脚本</button>');$('save').onclick=()=>action('script',{id:s.id,name:$('name').value,timeout:$('timeout').value,body:$('body').value})}
-function workflow(w={}){let steps=w.steps?obj(w.steps):[];modal('<h2>功能编排</h2><label>功能名称</label><input id="name" value="'+esc(w.name)+'"><div id="steps"></div><button id="add">＋ 添加脚本</button> <button class="primary" id="save">保存功能</button>');function draw(){ $('steps').innerHTML=steps.map((s,i)=>'<div class="step"><span>'+ (i+1)+'</span><select data-step="'+i+'">'+state.scripts.map(x=>'<option value="'+x.id+'" '+(x.id==s?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select><button data-up="'+i+'">↑</button><button data-remove="'+i+'">×</button></div>').join('');document.querySelectorAll('[data-step]').forEach(x=>x.onchange=()=>steps[+x.dataset.step]=+x.value);document.querySelectorAll('[data-up]').forEach(x=>x.onclick=()=>{let i=+x.dataset.up;if(i>0)[steps[i-1],steps[i]]=[steps[i],steps[i-1]];draw()});document.querySelectorAll('[data-remove]').forEach(x=>x.onclick=()=>{steps.splice(+x.dataset.remove,1);draw()})}draw();$('add').onclick=()=>{if(state.scripts.length){steps.push(state.scripts[0].id);draw()}else alert('请先创建脚本')};$('save').onclick=()=>action('workflow',{id:w.id,name:$('name').value,steps})}
-function dispatch(){if(!selected.size)return notice('请先选择设备');modal('<h2>向 '+selected.size+' 台设备下发功能</h2><p>脚本以 root 权限执行；离线设备将在重新上线时领取任务。</p><select id="wf">'+state.workflows.map(x=>'<option value="'+x.id+'">'+esc(x.name)+'</option>').join('')+'</select> <button class="primary" id="send">确认下发</button>');$('send').onclick=()=>{if($('wf').value&&confirm('确定执行此功能？'))action('dispatch',{workflow:$('wf').value,devices:[...selected]})}}
-const clean=v=>v===null||v===undefined||v===''?'—':String(v);
-const arr=v=>Array.isArray(v)?v:[];
-const commandText=v=>typeof v==='string'?v:(v?.text||'');
-function fields(text){let out={};for(let line of String(text).split(/\r?\n/)){let m=line.match(/^\s*([^:]+):\s*(.*)$/);if(m)out[m[1].trim()]=m[2].trim()}return out}
-function memoryModules(value){return commandText(value).split(/\n(?=Handle\s)/).filter(x=>/\bMemory Device\s*\n/.test(x)).map(fields).filter(x=>x.Size&&!/No Module Installed|Not Installed|^0\s/i.test(x.Size))}
-function sizeText(n){if(n===null||n===undefined||n===''||!Number.isFinite(Number(n)))return '—';let v=Number(n);return v>=1e12?(v/1e12).toFixed(2)+' TB':v>=1e9?(v/1e9).toFixed(2)+' GB':(v/1e6).toFixed(1)+' MB'}
-function inventoryGroups(d){
- let i=obj(d.inventory),cpu=fields(commandText(i.cpu)),mem=memoryModules(i.memory),disks=arr(i.disks?.blockdevices).filter(x=>x.type==='disk'),nics=arr(i.network),addresses=arr(i.addresses);
- let groups=[
- {name:'整机',columns:['项目','值'],rows:[['IP',d.ip],['整机 SN',d.serial],['厂商',i.vendor],['型号',i.model],['主机名',i.hostname],['架构',i.arch],['系统 UUID',i.uuid],['主板 SN',i.board_serial],['镜像版本',i.image],['BIOS 版本',i.bios_version],['最近签到',date(d.seen)]]},
- {name:'CPU',columns:['项目','值'],rows:[['型号',cpu['Model name']||cpu['Architecture']],['逻辑 CPU',cpu['CPU(s)']],['插槽数',cpu['Socket(s)']],['每插槽核心',cpu['Core(s) per socket']],['每核心线程',cpu['Thread(s) per core']],['架构',cpu.Architecture||i.arch]]},
- {name:'磁盘',columns:['设备','型号','序列号','固件','容量','接口','HCTL','WWN','SMART'],rows:disks.map(x=>{let smart=i.smart?.[x.path||'/dev/'+x.name]||{};return [x.path||'/dev/'+x.name,x.model,x.serial||smart.serial_number,x.rev||smart.firmware_version,sizeText(x.size),x.tran,x.hctl,x.wwn,typeof smart.smart_status?.passed==='boolean'?(smart.smart_status.passed?'通过':'异常'):'未读取']})},
- {name:'内存',columns:['插槽','容量','类型','速率','厂商','序列号','料号'],rows:mem.map(x=>[x.Locator,x.Size,x.Type,x['Configured Memory Speed']||x.Speed,x.Manufacturer,x['Serial Number'],x['Part Number']])},
- {name:'网卡',columns:['接口','MAC','状态','速率','IP','驱动','固件','PCI 地址'],rows:nics.map(n=>{let f=fields(commandText(n.driver_firmware)),ips=arr(addresses.find(a=>a.ifname===n.name)?.addr_info).map(a=>a.local+'/'+a.prefixlen).join(', ');return [n.name,n.mac,n.state,Number(n.speed)>0?n.speed+' Mb/s':'—',ips,f.driver,f['firmware-version'],f['bus-info']]})},
- {name:'BIOS 参数',columns:['参数','值'],rows:Object.entries(i.bios_params||{}).map(([k,v])=>[k.split('/').pop(),v])},
- {name:'BMC',columns:['项目','值'],rows:Object.entries(fields(commandText(i.bmc)))}
- ];
- for(let [tool,r] of Object.entries(i.raid||{})){
-  let data;try{data=JSON.parse(commandText(r))}catch{data=null}
-  let rows=[];
-  function walk(v,path){if(v===null||typeof v!=='object'){rows.push([path,v]);return}for(let [k,x] of Object.entries(v))walk(x,path?path+' / '+k:k)}
-  if(data)walk(data,'');else rows=Object.entries(fields(commandText(r)));
-  groups.push({name:'RAID · '+tool,columns:['参数','值'],rows});
- }
- return groups;
+function notice(x) {
+  $("notice").textContent = x || "";
 }
-function downloadFile(name,content,type){let url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-function csvCell(v){let s=clean(v);if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'}
-function exportInventory(d,format){let i=obj(d.inventory),groups=inventoryGroups(d),name='hardware-'+d.ip.replace(/[^a-zA-Z0-9.-]/g,'_')+'-'+new Date().toISOString().slice(0,10);if(format==='json')return downloadFile(name+'.json',JSON.stringify({ip:d.ip,serial:d.serial,seen:d.seen,groups,raw:i},null,2),'application/json');let lines=[];for(let g of groups){lines.push([g.name,...g.columns].map(csvCell).join(','));for(let r of g.rows)lines.push(['',...r].map(csvCell).join(','));lines.push('')}downloadFile(name+'.csv','\uFEFF'+lines.join('\r\n'),'text/csv;charset=utf-8')}
-function detail(d){
- let i=obj(d.inventory),groups=inventoryGroups(d),mem=groups.find(g=>g.name==='内存'),disk=groups.find(g=>g.name==='磁盘'),nic=groups.find(g=>g.name==='网卡');
- modal('<h2>硬件配置 · '+esc(d.ip)+'</h2><div class="hw-head"><div><div class="hw-summary">'+esc(clean(i.vendor))+' · '+esc(clean(i.model))+'</div><p>SN: '+esc(d.serial)+'</p>'+status(online(d)?'在线':'离线')+'</div><div class="hw-export"><button id="exportCsv">导出 CSV</button><button id="exportJson">导出 JSON</button></div></div><div class="cards">'+metric('磁盘（OS 可见）',Array.isArray(i.disks?.blockdevices)?disk.rows.length:'—')+metric('内存条（已识别）',mem.rows.length||'—')+metric('网卡（已识别）',nic.rows.length||'—')+'</div><div class="hw-tabs" role="tablist"><button data-hwtab="overview" class="active">概览</button><button data-hwtab="disk">磁盘</button><button data-hwtab="memory">内存</button><button data-hwtab="net">网卡</button><button data-hwtab="firmware">BIOS / BMC</button><button data-hwtab="raid">RAID</button><button data-hwtab="raw">原始数据</button></div><div id="hwBody"></div>',true);
- const section=g=>'<section class="hw-section"><h3>'+esc(g.name)+'</h3>'+(g.rows.length?(g.columns.length===2?'<div class="hw-kv">'+g.rows.map(r=>'<div><small>'+esc(clean(r[0]))+'</small><strong>'+esc(clean(r[1]))+'</strong></div>').join('')+'</div>':table(g.columns,g.rows.map(r=>tr(r.map(x=>esc(clean(x))))))):'<p class="hw-muted">未采集到数据，可能由硬件或工具不支持导致。</p>')+'</section>';
- function show(t){let names={overview:['整机','CPU'],disk:['磁盘'],memory:['内存'],net:['网卡'],firmware:['BIOS 参数','BMC']};let html=t==='raw'?'<section class="hw-section"><h3>原始采集记录</h3>'+Object.entries(i).map(([k,v])=>'<details><summary>'+esc(k)+'</summary><pre>'+esc(typeof v==='string'?v:JSON.stringify(v,null,2))+'</pre></details>').join('')+'</section>':t==='raid'?groups.filter(g=>g.name.startsWith('RAID')).map(section).join('')||'<p class="hw-muted">没有 RAID 厂商工具采集结果。硬件 RAID 的物理盘可能不会出现在 OS 磁盘列表。</p>':groups.filter(g=>names[t]?.includes(g.name)).map(section).join('');if(t==='disk')html+='<p class="hw-muted">仅显示 TYPE=disk，排除 loop、光驱等；硬件 RAID 下可能为逻辑盘。物理盘信息请查看 RAID 页。</p>';if(t==='raid'&&groups.some(g=>g.name.startsWith('RAID')))html+='<p class="hw-muted">完整厂商输出保留在原始数据和 JSON 导出中。</p>';$('hwBody').innerHTML=html;document.querySelectorAll('[data-hwtab]').forEach(b=>{b.classList.toggle('active',b.dataset.hwtab===t);b.setAttribute('aria-selected',String(b.dataset.hwtab===t))})}
- document.querySelectorAll('[data-hwtab]').forEach(b=>b.onclick=()=>show(b.dataset.hwtab));$('exportCsv').onclick=()=>exportInventory(d,'csv');$('exportJson').onclick=()=>exportInventory(d,'json');show('overview');
+async function refresh() {
+  try {
+    const auth = token,
+      next = await api("state");
+    if (auth !== token) return;
+    state = next;
+    updateStatus();
+    $("connection").textContent = "● 已连接";
+    if (document.activeElement !== $("search") && $("popup").hidden) render();
+    notice("");
+  } catch (e) {
+    notice(e.message);
+    $("connection").textContent = "连接中断";
+    if (e.message === "未授权") {
+      logout();
+      $("key").placeholder = "令牌无效，请重新输入";
+    }
+  }
 }
-async function ssh(id){try{terminal=(await api('terminal',{device:id})).token;modal('<h2>实时 SSH 终端</h2><pre id="term" style="height:350px" tabindex="0"></pre><div class="toolbar"><input id="cmd" placeholder="输入命令，Enter 发送" style="flex:1"><button id="send">发送</button><button id="interrupt">Ctrl+C</button></div><small>文本终端，支持实时命令输出，不支持全屏 TUI。</small>',true);let busy=false,pending='';async function io(input=''){pending+=input;if(busy||!terminal)return;busy=true;let payload=pending;pending='';try{let r=await api('terminal/io',{token:terminal,input:payload});let el=$('term');if(el){el.textContent=(el.textContent+r.output).slice(-150000);el.scrollTop=el.scrollHeight}if(r.closed){clearInterval(timer);terminal=null}}catch(e){clearInterval(timer);notice(e.message)}finally{busy=false}}timer=setInterval(io,350);$('send').onclick=()=>{let el=$('cmd');io(el.value+'\n');el.value=''};$('cmd').onkeydown=e=>{if(e.key==='Enter')$('send').click()};$('interrupt').onclick=()=>io('\x03')}catch(e){notice(e.message)}}
-$('modal').addEventListener('close',()=>{clearInterval(timer);if(terminal){api('terminal/io',{token:terminal,close:true}).catch(()=>{});terminal=null}});$('closeModal').onclick=()=>$('modal').close();$('refresh').onclick=refresh;$('logout').onclick=()=>{sessionStorage.removeItem('pxe-token');token='';state={};$('content').innerHTML='';login()};document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{page=b.dataset.page;render()});refresh();setInterval(()=>{if(token&&!$('modal').open)refresh()},3000);
+function login() {
+  modal(
+    '<h2>连接管理控制台</h2><p>输入管理员访问令牌（安装时生成）。</p><input id="key" type="password" placeholder="访问令牌"><button class="primary" id="signin">登录</button>',
+  );
+  $("key").onkeydown = (e) => {
+    if (e.key === "Enter") $("signin").click();
+  };
+  $("signin").onclick = () => {
+    token = $("key").value;
+    sessionStorage.setItem("pxe-token", token);
+    $("modal").close();
+    refresh();
+  };
+}
+function modal(html, wide = false) {
+  let body = $("dialogContent"),
+    foot = $("dialogFooter");
+  body.innerHTML = html;
+  foot.replaceChildren();
+  $("modal").classList.toggle("wide", wide);
+  let title = body.querySelector("h2");
+  $("dialogTitle").textContent = title?.textContent || "详情";
+  title?.remove();
+  let save = body.querySelector("#save");
+  if (save) {
+    let cancel = document.createElement("button");
+    cancel.textContent = "取消";
+    cancel.onclick = () => $("modal").close();
+    foot.append(cancel, save);
+    if (body.lastElementChild?.tagName === "P" && !body.lastElementChild.textContent.trim())
+      body.lastElementChild.remove();
+  }
+  foot.hidden = !foot.children.length;
+  if (!$("modal").open) $("modal").showModal();
+}
+async function action(path, data) {
+  try {
+    let result = await api(path, data);
+    $("modal").close();
+    await refresh();
+    if (result.warning) notice(result.warning);
+  } catch (e) {
+    notice(e.message);
+    alert(e.message);
+  }
+}
+const metric = (name, value) =>
+  '<div class="card"><small>' + name + '</small><div class="metric">' + value + "</div></div>";
+function table(cols, rows) {
+  return (
+    '<div class="tablewrap"><table><thead><tr>' +
+    cols.map((c) => "<th>" + c + "</th>").join("") +
+    "</tr></thead><tbody>" +
+    rows.join("") +
+    "</tbody></table></div>"
+  );
+}
+const tr = (c) => "<tr>" + c.map((x) => "<td>" + x + "</td>").join("") + "</tr>";
+function render() {
+  if (!state.devices) return;
+  $("title").textContent = titles[page];
+  document
+    .querySelectorAll("nav button")
+    .forEach((b) => b.classList.toggle("active", b.dataset.page === page));
+  let h = "";
+  if (page === "devices") {
+    let ds = state.devices.filter((d) =>
+      (d.ip + " " + d.serial + " " + d.inventory).toLowerCase().includes(search.toLowerCase()),
+    );
+    h =
+      '<div class="cards">' +
+      metric("已识别设备", state.devices.length) +
+      metric("在线设备", state.devices.filter((d) => online(d)).length) +
+      metric("镜像版本", state.images.length) +
+      metric("待执行任务", state.jobs.filter((j) => j.status === "queued").length) +
+      '</div><div class="panel"><div class="toolbar"><input id="search" placeholder="搜索 IP / SN / 型号" value="' +
+      esc(search) +
+      '"><button id="all">全选当前</button><button id="none">清空选择</button><button id="dispatch" class="primary">下发功能（' +
+      selected.size +
+      "）</button></div>" +
+      table(
+        ["选择", "状态", "IP 地址", "整机 SN", "型号", "镜像", "硬盘", "操作"],
+        ds.map((d) => {
+          let i = obj(d.inventory);
+          return tr([
+            '<input type="checkbox" data-check="' +
+              d.id +
+              '" ' +
+              (selected.has(d.id) ? "checked" : "") +
+              ">",
+            status(online(d) ? "在线" : "离线"),
+            esc(d.ip),
+            esc(d.serial),
+            esc(i.model),
+            esc(i.image),
+            (i.disks?.blockdevices || []).filter((x) => x.type === "disk").length,
+            '<button data-detail="' +
+              d.id +
+              '">硬件详情</button><button data-ssh="' +
+              d.id +
+              '">SSH</button>',
+          ]);
+        }),
+      ) +
+      (!ds.length ? '<div class="empty">暂无设备，等待 PXE Client 注册。</div>' : "") +
+      "</div>";
+  }
+  if (page === "images") {
+    h =
+      '<div class="cards">' +
+      ["amd64", "arm64"]
+        .map((a) =>
+          metric(a + " 当前下发", esc(state.routes.find((r) => r.arch === a)?.version || "未设置")),
+        )
+        .join("") +
+      '</div><div class="panel"><div class="toolbar"><button class="primary" id="build">＋ 构建版本</button><button id="import">导入已有版本</button></div>' +
+      table(
+        ["架构", "版本", "状态", "创建时间", "操作"],
+        state.images.map((i) => {
+          let active = state.routes.some((r) => r.arch === i.arch && r.version === i.version);
+          return tr([
+            esc(i.arch),
+            "<strong>" + esc(i.version) + "</strong>",
+            status(i.status) + (active ? ' <span class="pill good">下发中</span>' : ""),
+            date(i.created),
+            '<div class="row-actions"><button data-packages="' +
+              i.id +
+              '" ' +
+              (i.status === "ready" ? "" : "disabled") +
+              '>软件包</button><button data-log="' +
+              i.id +
+              '">日志</button>' +
+              (active
+                ? '<button data-deactivate="' + i.id + '">停用</button>'
+                : i.status === "ready"
+                  ? '<button data-activate="' + i.id + '">启用</button>'
+                  : "") +
+              '<button class="danger" data-delete="' +
+              i.id +
+              '" ' +
+              (active || i.status === "building" ? 'disabled title="请先停用版本或等待构建结束"' : "") +
+              ">删除</button></div>",
+          ]);
+        }),
+      ) +
+      "</div>";
+  }
+  if (page === "scripts") {
+    h =
+      '<div class="panel"><div class="toolbar"><button class="primary" id="newScript">＋ 新建脚本</button></div>' +
+      table(
+        ["名称", "超时", "命令预览", "操作"],
+        state.scripts.map((s) =>
+          tr([
+            esc(s.name),
+            s.timeout + " 秒",
+            esc(s.body.slice(0, 70)),
+            '<button data-script="' + s.id + '">编辑</button>',
+          ]),
+        ),
+      ) +
+      "</div>";
+  }
+  if (page === "workflows") {
+    h =
+      '<div class="panel"><div class="toolbar"><button class="primary" id="newWorkflow">＋ 新建功能</button></div>' +
+      table(
+        ["名称", "执行顺序", "操作"],
+        state.workflows.map((w) =>
+          tr([
+            esc(w.name),
+            obj(w.steps)
+              .map((id) => esc(state.scripts.find((s) => s.id === id)?.name || id))
+              .join(" → "),
+            '<button data-workflow="' + w.id + '">编辑</button>',
+          ]),
+        ),
+      ) +
+      "</div>";
+  }
+  if (page === "jobs") {
+    h =
+      '<div class="panel">' +
+      table(
+        ["任务", "设备", "状态", "创建时间", "操作"],
+        state.jobs.map((j) =>
+          tr([
+            esc(j.name),
+            esc(state.devices.find((d) => d.id === j.device)?.ip || j.device),
+            status(j.status),
+            date(j.created),
+            '<button data-job="' + j.id + '">查看结果</button>',
+          ]),
+        ),
+      ) +
+      "</div>";
+  }
+  let old = $("content").querySelector(".tablewrap");
+  let pos = [old?.scrollLeft || 0, old?.scrollTop || 0];
+  $("content").innerHTML = h;
+  let wrap = $("content").querySelector(".tablewrap");
+  if (wrap) wrap.scrollTo(...pos);
+  bindRows();
+  if ($("search")) {
+    $("search").oninput = (e) => {
+      search = e.target.value;
+      let pos = e.target.selectionStart;
+      render();
+      $("search").focus();
+      $("search").setSelectionRange(pos, pos);
+    };
+    $("all").onclick = () => {
+      document.querySelectorAll("[data-check]").forEach((c) => selected.add(c.dataset.check));
+      render();
+    };
+    $("none").onclick = () => {
+      selected.clear();
+      render();
+    };
+    $("dispatch").onclick = () => dispatch();
+  }
+  document.querySelectorAll("[data-check]").forEach(
+    (c) =>
+      (c.onchange = () => {
+        c.checked ? selected.add(c.dataset.check) : selected.delete(c.dataset.check);
+        $("dispatch").textContent = "下发功能（" + selected.size + "）";
+      }),
+  );
+  const bind = (sel, fn) =>
+    document
+      .querySelectorAll("[data-" + sel + "]")
+      .forEach((b) => (b.onclick = () => fn(b.dataset[sel])));
+  bind("packages", (id) => imagePackages(state.images.find((x) => x.id == id)));
+  bind("delete", (id) => {
+    let i = state.images.find((x) => x.id == id);
+    modal(
+      "<h2>删除镜像版本</h2><p>将永久删除 " +
+        esc(i.arch) +
+        " / " +
+        esc(i.version) +
+        ' 的已发布镜像文件及版本记录。构建日志保留。</p><label>输入版本号确认</label><input id="confirmVersion" autocomplete="off"><button class="danger" id="save">永久删除</button>',
+    );
+    $("save").onclick = () =>
+      action("delete-image", { arch: i.arch, version: i.version, confirm: $("confirmVersion").value });
+  });
+  bind("deactivate", (id) => {
+    let i = state.images.find((x) => x.id == id);
+    if (confirm("停用后该架构将无法 PXE 启动，确定停用？")) action("deactivate", i);
+  });
+  bind("detail", (id) => detail(state.devices.find((d) => d.id === id)));
+  bind("ssh", ssh);
+  bind("log", async (id) => {
+    try {
+      modal("<h2>构建日志</h2><pre>" + esc((await api("log?id=" + id)).log) + "</pre>");
+    } catch (e) {
+      notice(e.message);
+    }
+  });
+  bind("activate", (id) => {
+    let i = state.images.find((i) => i.id == id);
+    if (confirm("切换 " + i.arch + " 默认下发版本至 " + i.version + "？")) action("activate", i);
+  });
+  bind("script", (id) => script(state.scripts.find((s) => s.id == id)));
+  bind("workflow", (id) => workflow(state.workflows.find((w) => w.id == id)));
+  bind("job", (id) => {
+    let j = state.jobs.find((j) => j.id == id);
+    modal(
+      "<h2>" +
+        esc(j.name) +
+        "</h2>" +
+        status(j.status) +
+        obj(j.results)
+          .map(
+            (r) =>
+              "<h3>步骤 " + (r.index + 1) + " / exit " + r.rc + "</h3><pre>" + esc(r.output) + "</pre>",
+          )
+          .join(""),
+    );
+  });
+  if ($("build")) {
+    $("build").onclick = () => image(false);
+    $("import").onclick = () => image(true);
+  }
+  if ($("newScript")) $("newScript").onclick = () => script();
+  if ($("newWorkflow")) $("newWorkflow").onclick = () => workflow();
+}
+async function imagePackages(i) {
+  try {
+    let p = await api(
+      "image-packages?arch=" + encodeURIComponent(i.arch) + "&version=" + encodeURIComponent(i.version),
+    );
+    modal(
+      "<h2>软件包 · " +
+        esc(i.version) +
+        " / " +
+        esc(i.arch) +
+        "</h2><p>" +
+        (p.legacy
+          ? "旧版或导入镜像：历史默认工具清单未保存，以下完整列表来自镜像实际安装记录。"
+          : "已从最终镜像验证的软件包，含基础、额外及本地 DEB。") +
+        '</p><div class="cards">' +
+        metric("实际安装总数", p.installed.length) +
+        metric("已识别指定包", p.requested.length) +
+        "</div><h3>指定安装的软件包</h3>" +
+        table(
+          ["来源", "软件包", "版本", "架构"],
+          p.requested.map((x) => tr([esc(x.source), esc(x.name), esc(x.version), esc(x.arch)])),
+        ) +
+        (p.missing.length ? '<p class="hw-muted">未安装：' + esc(p.missing.join(", ")) + "</p>" : "") +
+        "<details><summary>完整 Debian 软件包（含依赖）</summary>" +
+        table(
+          ["软件包", "版本", "架构"],
+          p.installed.map((x) => tr([esc(x.name), esc(x.version), esc(x.arch)])),
+        ) +
+        '</details><div class="toolbar"><button id="packageExport">导出软件包 JSON</button></div>',
+      true,
+    );
+    $("packageExport").onclick = () =>
+      downloadFile(
+        "packages-" + i.arch + "-" + i.version + ".json",
+        JSON.stringify(p, null, 2),
+        "application/json",
+      );
+  } catch (e) {
+    notice(e.message);
+    alert(e.message);
+  }
+}
+async function image(importing) {
+  let config;
+  try {
+    if (!importing) config = await api("package-config");
+  } catch (e) {
+    return notice(e.message);
+  }
+  modal(
+    "<h2>" +
+      (importing ? "导入已有版本" : "构建镜像版本") +
+      '</h2><label>架构</label><select id="arch"><option>amd64</option><option>arm64</option></select><label>版本号</label><input id="ver" placeholder="例如 v0.3">' +
+      (importing
+        ? "<p>请先将三个镜像文件放入 live/架构/versions/版本号/。</p>"
+        : '<label>默认工具（自动安装）</label><div class="package-tags">' +
+          config.base.map((x) => '<span class="pill">' + esc(x) + "</span>").join("") +
+          '</div><label>本地 DEB / StorCLI（按架构）</label><div id="localPackages"></div><label>额外软件包（可选）</label><textarea id="packages" placeholder="htop fio sysstat&#10;tcpdump&#10;iperf3"></textarea><p class="hw-muted">填写 Debian 软件包名，空格或换行分隔，例如 htop fio sysstat。无需 apt install、逗号或 .deb 文件名。留空仅安装默认工具和本地 DEB。</p>') +
+      '<button class="primary" id="save">确认</button>',
+  );
+  function showLocal() {
+    if (importing) return;
+    let a = $("arch").value,
+      list = config.local[a],
+      ok =
+        list.some((x) => x.valid && /^storcli2/i.test(x.name || "")) &&
+        list.some((x) => x.valid && /^storcli(?!2)/i.test(x.name || ""));
+    $("localPackages").innerHTML =
+      list
+        .map(
+          (x) =>
+            "<div>" +
+            esc(x.name || x.file) +
+            " · " +
+            esc(x.version || "") +
+            " " +
+            status(x.valid ? "ready" : "failed") +
+            "</div>",
+        )
+        .join("") +
+      (ok
+        ? ""
+        : '<p class="hw-muted">缺少 ' +
+          a +
+          " StorCLI 或 StorCLI2 DEB。请将厂商安装包放入 /opt/pxe-console/packages/" +
+          a +
+          "/ 后重新打开构建窗口。</p>");
+    $("save").disabled = !ok || list.some((x) => !x.valid);
+  }
+  $("arch").onchange = showLocal;
+  showLocal();
+  $("save").onclick = () =>
+    action(importing ? "import" : "build", {
+      arch: $("arch").value,
+      version: $("ver").value,
+      packages: $("packages")?.value || "",
+    });
+}
+function script(s = {}) {
+  modal(
+    '<h2>脚本定义</h2><label>名称</label><input id="name" value="' +
+      esc(s.name) +
+      '"><label>超时（秒）</label><input id="timeout" type="number" min="1" max="3600" value="' +
+      (s.timeout || 60) +
+      '"><label>Bash 脚本（以 root 执行）</label><textarea id="body" rows="10">' +
+      esc(s.body) +
+      '</textarea><button class="primary" id="save">保存脚本</button>',
+  );
+  $("save").onclick = () =>
+    action("script", {
+      id: s.id,
+      name: $("name").value,
+      timeout: $("timeout").value,
+      body: $("body").value,
+    });
+}
+function workflow(w = {}) {
+  let steps = w.steps ? obj(w.steps) : [];
+  modal(
+    '<h2>功能编排</h2><label>功能名称</label><input id="name" value="' +
+      esc(w.name) +
+      '"><div id="steps"></div><button id="add">＋ 添加脚本</button> <button class="primary" id="save">保存功能</button>',
+  );
+  function draw() {
+    $("steps").innerHTML = steps
+      .map(
+        (s, i) =>
+          '<div class="step"><span>' +
+          (i + 1) +
+          '</span><select data-step="' +
+          i +
+          '">' +
+          state.scripts
+            .map(
+              (x) =>
+                '<option value="' +
+                x.id +
+                '" ' +
+                (x.id == s ? "selected" : "") +
+                ">" +
+                esc(x.name) +
+                "</option>",
+            )
+            .join("") +
+          '</select><button data-up="' +
+          i +
+          '">↑</button><button data-remove="' +
+          i +
+          '">×</button></div>',
+      )
+      .join("");
+    document
+      .querySelectorAll("[data-step]")
+      .forEach((x) => (x.onchange = () => (steps[+x.dataset.step] = +x.value)));
+    document.querySelectorAll("[data-up]").forEach(
+      (x) =>
+        (x.onclick = () => {
+          let i = +x.dataset.up;
+          if (i > 0) [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]];
+          draw();
+        }),
+    );
+    document.querySelectorAll("[data-remove]").forEach(
+      (x) =>
+        (x.onclick = () => {
+          steps.splice(+x.dataset.remove, 1);
+          draw();
+        }),
+    );
+  }
+  draw();
+  $("add").onclick = () => {
+    if (state.scripts.length) {
+      steps.push(state.scripts[0].id);
+      draw();
+    } else alert("请先创建脚本");
+  };
+  $("save").onclick = () => action("workflow", { id: w.id, name: $("name").value, steps });
+}
+function dispatch(ids = [...selected]) {
+  if (!ids.length) return notice("请先选择设备");
+  let targets = ids
+    .map((id) => state.devices.find((d) => d.id === id))
+    .map((d) => (d ? esc(d.ip) + " / " + esc(d.serial) : "未知设备"))
+    .join("<br>");
+  modal(
+    "<h2>向 " +
+      ids.length +
+      ' 台设备下发功能</h2><div class="targets">' +
+      targets +
+      '</div><p>脚本以 root 权限执行；离线设备将在重新上线时领取任务。</p><select id="wf">' +
+      state.workflows.map((x) => '<option value="' + x.id + '">' + esc(x.name) + "</option>").join("") +
+      '</select> <button class="primary" id="send">确认下发</button>',
+  );
+  $("send").onclick = () => {
+    if ($("wf").value && confirm("确定执行此功能？"))
+      action("dispatch", { workflow: $("wf").value, devices: ids });
+  };
+}
+const clean = (v) => (v === null || v === undefined || v === "" ? "—" : String(v));
+const arr = (v) => (Array.isArray(v) ? v : []);
+const commandText = (v) => (typeof v === "string" ? v : v?.text || "");
+function fields(text) {
+  let out = {};
+  for (let line of String(text).split(/\r?\n/)) {
+    let m = line.match(/^\s*([^:]+):\s*(.*)$/);
+    if (m) out[m[1].trim()] = m[2].trim();
+  }
+  return out;
+}
+function memoryModules(value) {
+  return commandText(value)
+    .split(/\n(?=Handle\s)/)
+    .filter((x) => /\bMemory Device\s*\n/.test(x))
+    .map(fields)
+    .filter((x) => x.Size && !/No Module Installed|Not Installed|^0\s/i.test(x.Size));
+}
+function sizeText(n) {
+  if (n === null || n === undefined || n === "" || !Number.isFinite(Number(n))) return "—";
+  let v = Number(n);
+  return v >= 1e12
+    ? (v / 1e12).toFixed(2) + " TB"
+    : v >= 1e9
+      ? (v / 1e9).toFixed(2) + " GB"
+      : (v / 1e6).toFixed(1) + " MB";
+}
+function inventoryGroups(d) {
+  let i = obj(d.inventory),
+    cpu = fields(commandText(i.cpu)),
+    mem = memoryModules(i.memory),
+    disks = arr(i.disks?.blockdevices).filter((x) => x.type === "disk"),
+    nics = arr(i.network),
+    addresses = arr(i.addresses);
+  let groups = [
+    {
+      name: "整机",
+      columns: ["项目", "值"],
+      rows: [
+        ["IP", d.ip],
+        ["整机 SN", d.serial],
+        ["厂商", i.vendor],
+        ["型号", i.model],
+        ["主机名", i.hostname],
+        ["架构", i.arch],
+        ["系统 UUID", i.uuid],
+        ["主板 SN", i.board_serial],
+        ["镜像版本", i.image],
+        ["BIOS 版本", i.bios_version],
+        ["最近签到", date(d.seen)],
+      ],
+    },
+    {
+      name: "CPU",
+      columns: ["项目", "值"],
+      rows: [
+        ["型号", cpu["Model name"] || cpu["Architecture"]],
+        ["逻辑 CPU", cpu["CPU(s)"]],
+        ["插槽数", cpu["Socket(s)"]],
+        ["每插槽核心", cpu["Core(s) per socket"]],
+        ["每核心线程", cpu["Thread(s) per core"]],
+        ["架构", cpu.Architecture || i.arch],
+      ],
+    },
+    {
+      name: "磁盘",
+      columns: ["设备", "型号", "序列号", "固件", "容量", "接口", "HCTL", "WWN", "SMART"],
+      rows: disks.map((x) => {
+        let smart = i.smart?.[x.path || "/dev/" + x.name] || {};
+        return [
+          x.path || "/dev/" + x.name,
+          x.model,
+          x.serial || smart.serial_number,
+          x.rev || smart.firmware_version,
+          sizeText(x.size),
+          x.tran,
+          x.hctl,
+          x.wwn,
+          typeof smart.smart_status?.passed === "boolean"
+            ? smart.smart_status.passed
+              ? "通过"
+              : "异常"
+            : "未读取",
+        ];
+      }),
+    },
+    {
+      name: "内存",
+      columns: ["插槽", "容量", "类型", "速率", "厂商", "序列号", "料号"],
+      rows: mem.map((x) => [
+        x.Locator,
+        x.Size,
+        x.Type,
+        x["Configured Memory Speed"] || x.Speed,
+        x.Manufacturer,
+        x["Serial Number"],
+        x["Part Number"],
+      ]),
+    },
+    {
+      name: "网卡",
+      columns: ["接口", "MAC", "状态", "速率", "IP", "驱动", "固件", "PCI 地址"],
+      rows: nics.map((n) => {
+        let f = fields(commandText(n.driver_firmware)),
+          ips = arr(addresses.find((a) => a.ifname === n.name)?.addr_info)
+            .map((a) => a.local + "/" + a.prefixlen)
+            .join(", ");
+        return [
+          n.name,
+          n.mac,
+          n.state,
+          Number(n.speed) > 0 ? n.speed + " Mb/s" : "—",
+          ips,
+          f.driver,
+          f["firmware-version"],
+          f["bus-info"],
+        ];
+      }),
+    },
+    {
+      name: "BIOS 参数",
+      columns: ["参数", "值"],
+      rows: Object.entries(i.bios_params || {}).map(([k, v]) => [k.split("/").pop(), v]),
+    },
+    { name: "BMC", columns: ["项目", "值"], rows: Object.entries(fields(commandText(i.bmc))) },
+  ];
+  for (let [tool, r] of Object.entries(i.raid || {})) {
+    let data;
+    try {
+      data = JSON.parse(commandText(r));
+    } catch {
+      data = null;
+    }
+    let rows = [];
+    function walk(v, path) {
+      if (v === null || typeof v !== "object") {
+        rows.push([path, v]);
+        return;
+      }
+      for (let [k, x] of Object.entries(v)) walk(x, path ? path + " / " + k : k);
+    }
+    if (data) walk(data, "");
+    else rows = Object.entries(fields(commandText(r)));
+    groups.push({ name: "RAID · " + tool, columns: ["参数", "值"], rows });
+  }
+  return groups;
+}
+function downloadFile(name, content, type) {
+  let url = URL.createObjectURL(new Blob([content], { type })),
+    a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function csvCell(v) {
+  let s = clean(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+function exportInventory(d, format) {
+  let i = obj(d.inventory),
+    groups = inventoryGroups(d),
+    name =
+      "hardware-" + d.ip.replace(/[^a-zA-Z0-9.-]/g, "_") + "-" + new Date().toISOString().slice(0, 10);
+  if (format === "json")
+    return downloadFile(
+      name + ".json",
+      JSON.stringify({ ip: d.ip, serial: d.serial, seen: d.seen, groups, raw: i }, null, 2),
+      "application/json",
+    );
+  let lines = [];
+  for (let g of groups) {
+    lines.push([g.name, ...g.columns].map(csvCell).join(","));
+    for (let r of g.rows) lines.push(["", ...r].map(csvCell).join(","));
+    lines.push("");
+  }
+  downloadFile(name + ".csv", "\uFEFF" + lines.join("\r\n"), "text/csv;charset=utf-8");
+}
+function detail(d) {
+  let i = obj(d.inventory),
+    groups = inventoryGroups(d),
+    mem = groups.find((g) => g.name === "内存"),
+    disk = groups.find((g) => g.name === "磁盘"),
+    nic = groups.find((g) => g.name === "网卡");
+  modal(
+    "<h2>硬件配置 · " +
+      esc(d.ip) +
+      '</h2><div class="hw-head"><div><div class="hw-summary">' +
+      esc(clean(i.vendor)) +
+      " · " +
+      esc(clean(i.model)) +
+      "</div><p>SN: " +
+      esc(d.serial) +
+      "</p>" +
+      status(online(d) ? "在线" : "离线") +
+      '</div><div class="hw-export"><button id="exportCsv">导出 CSV</button><button id="exportJson">导出 JSON</button></div></div><div class="cards">' +
+      metric("磁盘（OS 可见）", Array.isArray(i.disks?.blockdevices) ? disk.rows.length : "—") +
+      metric("内存条（已识别）", mem.rows.length || "—") +
+      metric("网卡（已识别）", nic.rows.length || "—") +
+      '</div><div class="hw-tabs" role="tablist"><button data-hwtab="overview" class="active">概览</button><button data-hwtab="disk">磁盘</button><button data-hwtab="memory">内存</button><button data-hwtab="net">网卡</button><button data-hwtab="firmware">BIOS / BMC</button><button data-hwtab="raid">RAID</button><button data-hwtab="raw">原始数据</button></div><div id="hwBody"></div>',
+    true,
+  );
+  const section = (g) =>
+    '<section class="hw-section"><h3>' +
+    esc(g.name) +
+    "</h3>" +
+    (g.rows.length
+      ? g.columns.length === 2
+        ? '<div class="hw-kv">' +
+          g.rows
+            .map(
+              (r) =>
+                "<div><small>" +
+                esc(clean(r[0])) +
+                "</small><strong>" +
+                esc(clean(r[1])) +
+                "</strong></div>",
+            )
+            .join("") +
+          "</div>"
+        : table(
+            g.columns,
+            g.rows.map((r) => tr(r.map((x) => esc(clean(x))))),
+          )
+      : '<p class="hw-muted">未采集到数据，可能由硬件或工具不支持导致。</p>') +
+    "</section>";
+  function show(t) {
+    let names = {
+      overview: ["整机", "CPU"],
+      disk: ["磁盘"],
+      memory: ["内存"],
+      net: ["网卡"],
+      firmware: ["BIOS 参数", "BMC"],
+    };
+    let html =
+      t === "raw"
+        ? '<section class="hw-section"><h3>原始采集记录</h3>' +
+          Object.entries(i)
+            .map(
+              ([k, v]) =>
+                "<details><summary>" +
+                esc(k) +
+                "</summary><pre>" +
+                esc(typeof v === "string" ? v : JSON.stringify(v, null, 2)) +
+                "</pre></details>",
+            )
+            .join("") +
+          "</section>"
+        : t === "raid"
+          ? groups
+              .filter((g) => g.name.startsWith("RAID"))
+              .map(section)
+              .join("") ||
+            '<p class="hw-muted">没有 RAID 厂商工具采集结果。硬件 RAID 的物理盘可能不会出现在 OS 磁盘列表。</p>'
+          : groups
+              .filter((g) => names[t]?.includes(g.name))
+              .map(section)
+              .join("");
+    if (t === "disk")
+      html +=
+        '<p class="hw-muted">仅显示 TYPE=disk，排除 loop、光驱等；硬件 RAID 下可能为逻辑盘。物理盘信息请查看 RAID 页。</p>';
+    if (t === "raid" && groups.some((g) => g.name.startsWith("RAID")))
+      html += '<p class="hw-muted">完整厂商输出保留在原始数据和 JSON 导出中。</p>';
+    $("hwBody").innerHTML = html;
+    document.querySelectorAll("[data-hwtab]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.hwtab === t);
+      b.setAttribute("aria-selected", String(b.dataset.hwtab === t));
+    });
+  }
+  document.querySelectorAll("[data-hwtab]").forEach((b) => (b.onclick = () => show(b.dataset.hwtab)));
+  $("exportCsv").onclick = () => exportInventory(d, "csv");
+  $("exportJson").onclick = () => exportInventory(d, "json");
+  show("overview");
+}

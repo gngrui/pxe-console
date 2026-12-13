@@ -1,1 +1,70 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PXE Fleet</title><link rel="stylesheet" href="/style.css"><body><aside><div class="brand"><b>◈</b> PXE Fleet<small>INFRASTRUCTURE / LAB</small></div><nav><button data-page="devices">▤　设备管理</button><button data-page="images">▧　镜像管理</button><button data-page="scripts">⌘　脚本库</button><button data-page="workflows">≋　功能编排</button><button data-page="jobs">◷　执行记录</button></nav><div class="foot">PXE / Debian Trixie<br><span id="connection">● 未连接</span><button id="logout">退出</button></div></aside><main><header><div><small>实验环境 / 管理控制台</small><h1 id="title">设备管理</h1></div><button id="refresh">↻ 刷新</button></header><div id="notice" role="status"></div><section id="content"></section></main><dialog id="modal"><div id="dialogHeader"><h2 id="dialogTitle"></h2><button id="closeModal" aria-label="关闭弹窗">×</button></div><div id="dialogContent"></div><div id="dialogFooter"></div></dialog><script src="/app.js"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>PXE Fleet · 管理控制台</title>
+  <link rel="stylesheet" href="/xterm.css" /><link rel="stylesheet" href="/style.css" />
+  <body>
+    <header>
+      <div class="menu">
+        <strong><i data-icon="server"></i>PXE Fleet</strong> <button data-menu="file">文件(F)</button
+        ><button data-menu="device">设备(D)</button><button data-menu="image">镜像(I)</button
+        ><button data-menu="view">视图(V)</button><button data-menu="help">帮助(H)</button>
+        <button id="logout">退出登录</button>
+      </div>
+      <div id="tools">
+        <button id="refresh" data-icon="refresh">刷新</button>
+        <button data-do="detail" data-icon="info">硬件详情</button>
+        <button data-do="ssh" data-icon="term">SSH 连接</button>
+        <button data-do="dispatch" data-icon="run">下发功能</button>
+        <hr />
+        <button data-do="build" data-icon="disc">构建版本</button>
+        <button data-do="import" data-icon="import">导入镜像</button>
+        <hr />
+        <button data-do="dock" data-icon="dock">终端面板</button>
+      </div>
+    </header>
+    <div id="workspace">
+      <aside>
+        <h2>资源管理器</h2>
+        <nav>
+          <button data-page="devices" data-icon="server">设备管理</button>
+          <button data-page="images" data-icon="disc">镜像管理</button>
+          <button data-page="scripts" data-icon="code">脚本库</button>
+          <button data-page="workflows" data-icon="run">功能编排</button>
+          <button data-page="jobs" data-icon="list">执行记录</button>
+        </nav>
+      </aside>
+      <main>
+        <h1 id="title">设备管理</h1>
+        <div id="notice" role="status"></div>
+        <section id="content"></section>
+      </main>
+    </div>
+    <section id="dock" hidden>
+      <div id="split" role="separator" tabindex="0" aria-label="调整终端高度"></div>
+      <div id="tabbar">
+        <div id="tabs"></div>
+        <button id="copy">复制</button><button id="retry">重连</button
+        ><button id="maximize">最大化</button><button id="collapse">收起</button>
+      </div>
+      <div id="screens"></div>
+    </section>
+    <footer>
+      <span id="connection">未连接</span><span id="counts"></span><button id="toggle">终端 0</button
+      ><span>PXE Fleet 0.4</span>
+    </footer>
+    <div id="popup" hidden></div>
+    <dialog id="modal">
+      <div id="dialogHeader">
+        <h2 id="dialogTitle"></h2>
+        <button id="closeModal" aria-label="关闭弹窗">×</button>
+      </div>
+      <div id="dialogContent"></div>
+      <div id="dialogFooter"></div>
+    </dialog>
+    <script src="/xterm.js"></script>
+    <script src="/addon-fit.js"></script>
+    <script src="/app.js"></script>
+    <script src="/console.js"></script>
+  </body>
+</html>

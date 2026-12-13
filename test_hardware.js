@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 let source=fs.readFileSync(path.join(__dirname,'static/app.js'),'utf8');
-let code=source.slice(source.indexOf('const clean='),source.indexOf('function detail(d)'));
+let code=source.slice(source.indexOf('const clean ='),source.indexOf('function detail(d)'));
 vm.runInNewContext(code+`
 const inv={cpu:{text:'Model name: Example CPU\\nCPU(s): 8'},memory:{text:'Handle 0x0001, DMI type 17, 40 bytes\\nMemory Device\\n Size: 32 GB\\n Locator: A1\\n Serial Number: M001\\nHandle 0x0002, DMI type 17, 40 bytes\\nMemory Device\\n Size: No Module Installed\\n Locator: A2'},disks:{blockdevices:[{name:'loop0',type:'loop'},{name:'sr0',type:'rom'},{name:'sda',type:'disk',size:1000000000000,serial:'D001'}]},network:[{name:'eno1',speed:'10000',driver_firmware:{text:'driver: ixgbe\\nfirmware-version: 1.2'}}],raid:{storcli:{text:'{"Controllers":[{"Model":"9560"}]}'}}};
 let groups=inventoryGroups({ip:'192.168.254.1',serial:'SN',seen:1,inventory:JSON.stringify(inv)});

@@ -5,6 +5,8 @@ SRC=$(cd "$(dirname "$0")";pwd)
 DEST=/opt/pxe-console
 test -f "$DEST/server.py"
 test -f /etc/pxe-console/agent.json
+if ! /usr/bin/python3 -c "import websockets.server" 2>/dev/null; then apt-get update; apt-get install -y python3-websockets; fi
+/usr/bin/python3 -c "import sys; sys.path.insert(0,sys.argv[1]); import terminal" "$SRC"
 # Never interrupt live-build or an executing workflow.
 python3 - <<'PY'
 import sqlite3
@@ -21,9 +23,19 @@ python3 - "$BACKUP" <<'PY'
 import sqlite3,sys
 with sqlite3.connect('/var/lib/pxe-console/db.sqlite') as source, sqlite3.connect(sys.argv[1]+'/db.sqlite') as target: source.backup(target)
 PY
-cp -a "$SRC"/{server.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} "$DEST/"
+restore_program() {
+    trap - EXIT
+    systemctl stop pxe-console || true
+    cp -a "$BACKUP/program/." "$DEST/"
+    systemctl start pxe-console
+    echo "Upgrade failed. Previous program restored from $BACKUP" >&2
+}
+trap restore_program EXIT
+cp -a "$SRC"/{server.py,terminal.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} "$DEST/"
 bash "$SRC/install-vendor-packages.sh" "$SRC" "$DEST"
 chmod +x "$DEST/build-image.sh"
 systemctl start pxe-console
+sleep 2
+systemctl is-active --quiet pxe-console
 trap - EXIT
 echo "Upgrade complete. Backup: $BACKUP"

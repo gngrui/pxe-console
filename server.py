@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-import os,json,sqlite3,time,threading,subprocess,secrets,hmac,re,ipaddress,pty,select,signal,hashlib,shutil
+import terminal as bridge
+import os,json,sqlite3,time,threading,subprocess,secrets,hmac,re,ipaddress,hashlib,shutil
 from pathlib import Path
 from package_manifest import manifest,read_status
 from validate_storcli import validate as validate_vendor
@@ -57,31 +58,18 @@ def build(id,a,v,p):
         write('UPDATE images SET status=? WHERE id=?',('ready' if rc==0 and ready(a,v) else 'failed',id))
     except Exception as e:
         (DATA/f'build-{id}.log').write_text(str(e));write("UPDATE images SET status='failed' WHERE id=?",(id,))
-TERMS={}; LOCK=threading.Lock()
+
 def offline_after(inv): return 12 if inv.get("heartbeat_interval")==3 else 24
 def terminal(device):
     if DEMO: raise ValueError('演示模式不连接真实设备')
     d=query('SELECT * FROM devices WHERE id=?',(device,))[0]; ip=str(ipaddress.ip_address(d['ip']))
     if time.time()-d['seen']>offline_after(json.loads(d['inventory'])): raise ValueError('设备离线')
-    inv=json.loads(d['inventory']); bootid=slug(inv['boot_id'])
-    known=DATA/f'known-{device}-{bootid}'
+    inv=json.loads(d['inventory'])
+
     key=inv.get('ssh_host_key','').split()
     if len(key)<2 or key[0]!='ssh-ed25519' or not re.fullmatch(r'[A-Za-z0-9+/=]+',key[1]): raise ValueError('尚未收到有效 SSH 主机公钥，请等待采集')
-    known.write_text(ip+' '+key[0]+' '+key[1]+'\n')
-    fd,slave=pty.openpty()
-    p=subprocess.Popen(['ssh','-tt','-o','HostKeyAlgorithms=ssh-ed25519','-o','BatchMode=yes','-o','ConnectTimeout=8','-o','StrictHostKeyChecking=yes','-o',f'UserKnownHostsFile={known}','-i',str(CONF/'ssh_key'),'root@'+ip],stdin=slave,stdout=slave,stderr=slave,start_new_session=True,env={**os.environ,'TERM':'dumb'})
-    os.close(slave); os.set_blocking(fd,False); token=secrets.token_hex(16)
-    with LOCK: TERMS[token]=[p,fd,time.time()]
-    return token
-def cleanup():
-    while True:
-        time.sleep(10)
-        with LOCK:
-            for k,(p,fd,t) in list(TERMS.items()):
-                if time.time()-t>120 or p.poll() is not None and time.time()-t>15:
-                    if p.poll() is None: p.terminate()
-                    os.close(fd); del TERMS[k]
-threading.Thread(target=cleanup,daemon=True).start()
+    return bridge.issue((ip, ' '.join(key[:2])))
+
 class Handler(BaseHTTPRequestHandler):
     def send(self,obj,status=200,kind='application/json'):
         b=json.dumps(obj,ensure_ascii=False).encode() if kind=='application/json' else obj.encode() if isinstance(obj,str) else obj
@@ -92,9 +80,11 @@ class Handler(BaseHTTPRequestHandler):
     def handle_req(self,post):
         path=urlsplit(self.path).path; q=parse_qs(urlsplit(self.path).query)
         try:
-            if not post and path in ('/','/app.js','/style.css'):
+            if not post and path == '/ws/terminal':
+                return bridge.connect(self, CONF, DATA)
+            if not post and path in ('/','/app.js','/style.css','/console.js','/xterm.js','/addon-fit.js','/xterm.css'):
                 f=BASE/'static'/('index.html' if path=='/' else path[1:])
-                return self.send(f.read_bytes(),kind={'/':'text/html; charset=utf-8','/app.js':'text/javascript','/style.css':'text/css'}[path])
+                return self.send(f.read_bytes(),kind={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css'}[f.suffix])
             if not post and path.startswith('/boot/'):
                 return self.send(boot(path.split('/')[-1]),kind='text/plain')
             if not self.authorized(AGENT if path.startswith('/agent/') else ADMIN): return self.send({'error':'未授权'},401)
@@ -243,21 +233,7 @@ class Handler(BaseHTTPRequestHandler):
                     status='failed' if rc else 'success' if len(results)==len(json.loads(j['steps'])) else 'running'
                     c.execute('UPDATE jobs SET status=?,results=?,updated=? WHERE id=?',(status,json.dumps(results),time.time(),j['id']))
                 return self.send({'ok':True})
-            if path=='/api/terminal' and post: return self.send({'token':terminal(b['device'])})
-            if path=='/api/terminal/io' and post:
-                with LOCK:
-                    p,fd,_=TERMS[b['token']];TERMS[b['token']][2]=time.time()
-                    if b.get('close'):
-                        p.terminate();os.close(fd);del TERMS[b['token']];return self.send({'closed':True})
-                    if b.get('input'): os.write(fd,b['input'].encode()[:8192])
-                    out=b''
-                    try:
-                        while len(out)<65536 and select.select([fd],[],[],0)[0]: 
-                            chunk=os.read(fd,8192)
-                            if not chunk: break
-                            out+=chunk
-                    except OSError: pass
-                    return self.send({'output':out.decode(errors='replace'),'closed':p.poll() is not None})
+            if path=='/api/terminal' and post: return self.send(terminal(b['device']))
             self.send({'error':'未找到'},404)
         except (ValueError,KeyError,IndexError,sqlite3.IntegrityError,FileNotFoundError) as e: self.send({'error':str(e)},400)
         except Exception as e: self.log_error('%s',e);self.send({'error':'服务内部错误'},500)
