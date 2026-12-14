@@ -107,7 +107,7 @@ def test(d):
         )
         shot("storage")
         p.unroute("**/api/fleet", fixture)
-        for name in ("storage", "images", "tasks"):
+        for name in ("storage", "devices", "images", "tasks"):
             if name != "storage":
                 p.click(f"[data-page={name}]")
             p.wait_for_selector("#content .panel > .tablewrap th")
@@ -118,7 +118,7 @@ def test(d):
                     return [...panel.querySelectorAll(':scope > .tablewrap')].every(w => {
                         const s = getComputedStyle(w), r = w.getBoundingClientRect();
                         const x = r.left - panel.getBoundingClientRect().left;
-                        return x >= 8 && Math.abs(panel.clientWidth - r.width - 2*x) < 1
+                        return Math.abs(x) < 1 && Math.abs(panel.clientWidth - r.width - 2*x) < 1
                             && s.borderLeftWidth === '1px' && s.borderRightWidth === '1px'
                             && getComputedStyle(w.querySelector('th:last-child')).borderRightWidth === '0px';
                     });
