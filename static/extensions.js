@@ -21,13 +21,16 @@ function extensionPage(name) {
     root = workspaces[name] = document.createElement("section");
     root.className = "work";
     $("content").replaceChildren(root);
-    root.ready = safe({ kernel: kernelPage, builds: buildPage, catalog: catalogPage }[name])(root);
+    root.ready = safe(
+      { kernel: kernelPage, builds: buildPage, catalog: catalogPage }[name],
+    )(root);
   } else {
     $("content").replaceChildren(root);
     root.load?.();
   }
 }
-const archSelect = '<select class="target"><option>amd64</option><option>arm64</option></select>';
+const archSelect =
+  '<select class="target"><option>amd64</option><option>arm64</option></select>';
 async function catalogPage(root) {
   root.innerHTML =
     '<div class="toolbar">目标架构 ' +
@@ -57,7 +60,11 @@ async function catalogPage(root) {
               ["软件包", "目标架构", "版本", "安装策略", "操作"],
               items.map((r, i) =>
                 tr([
-                  '<span title="' + esc(r.depends || "") + '">' + esc(r.name) + "</span>",
+                  '<span title="' +
+                    esc(r.depends || "") +
+                    '">' +
+                    esc(r.name) +
+                    "</span>",
                   esc(a) + (local && r.arch === "all" ? " (all)" : ""),
                   local ? esc(r.version || "无效文件") : "构建时解析",
                   r.required
@@ -73,7 +80,11 @@ async function catalogPage(root) {
                         "> 默认安装</label>",
                   r.required || (local && !r.uploaded)
                     ? "—"
-                    : '<button class="danger" data-drop="' + source + ":" + i + '">删除</button>',
+                    : '<button class="danger" data-drop="' +
+                      source +
+                      ":" +
+                      i +
+                      '">删除</button>',
                 ]),
               ),
             )
@@ -85,7 +96,11 @@ async function catalogPage(root) {
       const [source, i] = (ctrl.dataset.pick || ctrl.dataset.drop).split(":"),
         name = data[source][a][i].name;
       ctrl[ctrl.dataset.drop ? "onclick" : "onchange"] = safe(async () => {
-        if (ctrl.dataset.drop && !confirm("从 " + a + " 删除 " + name + "？已发布镜像不变。")) return;
+        if (
+          ctrl.dataset.drop &&
+          !confirm("从 " + a + " 删除 " + name + "？已发布镜像不变。")
+        )
+          return;
         ctrl.disabled = true;
         try {
           await api("catalog", {
@@ -122,7 +137,16 @@ async function catalogPage(root) {
     const f = file.files[0],
       a = arch();
     file.value = "";
-    if (!f || !confirm("上传至 " + a + "：" + f.name + "？仅使用可信 DEB，安装脚本可能以 root 运行。"))
+    if (
+      !f ||
+      !confirm(
+        "上传至 " +
+          a +
+          "：" +
+          f.name +
+          "？仅使用可信 DEB，安装脚本可能以 root 运行。",
+      )
+    )
       return;
     if (f.size > 64 * 1024 * 1024) throw Error("文件超过 64 MiB");
     const response = await fetch("/api/upload-deb?arch=" + a, {
@@ -135,10 +159,14 @@ async function catalogPage(root) {
   });
   await draw();
 }
-async function image(importing, chosen = 0) {
+async function image(importing, chosen = 0, parent = "") {
   let cfg, kernels;
   try {
-    if (!importing) [cfg, kernels] = await Promise.all([api("package-config"), compilation("list")]);
+    if (!importing)
+      [cfg, kernels] = await Promise.all([
+        api("package-config"),
+        compilation("list"),
+      ]);
   } catch (e) {
     return alert(e.message);
   }
@@ -150,7 +178,8 @@ async function image(importing, chosen = 0) {
       ' 版本号 <input id="ver" placeholder="例如 v0.6"></div>' +
       (importing
         ? "<p>请先将三件套放在对应架构的 versions/版本号/ 目录。</p>"
-        : '<label>内核版本</label><select id="kversion"></select><div id="choices"></div><label>本次追加 APT 包（空格或换行分隔）</label><textarea id="packages" placeholder="fio htop sysstat"></textarea>') +
+        : '<label>构建方式</label><select id="method"><option value="full">完整构建</option><option value="base">冻结基础镜像 · Debian 官方内核</option><option value="derived">增量构建 · 继承基础镜像</option></select><select id="parent" hidden></select><label>内核版本</label><select id="kversion"></select><div id="packageBlock"><div class="toolbar" id="presetBar"></div><div id="choices"></div><label>本次追加 APT 包（空格或换行分隔）</label><textarea id="packages" placeholder="fio htop sysstat"></textarea></div>' +
+          routing()) +
       '<button class="primary" id="save">确认</button>',
     !importing,
   );
@@ -203,8 +232,27 @@ async function image(importing, chosen = 0) {
       .join("");
   }
   if (!importing) {
-    $("arch").onchange = update;
+    $("parent").innerHTML = baseOptions();
+    $("parent").value = parent || bases()[0]?.version || "";
+    $("method").value = parent ? "derived" : "full";
+    function mode() {
+      const m = $("method").value;
+      $("packageBlock").hidden = m === "derived";
+      $("parent").hidden = m !== "derived";
+      $("kversion").disabled = m === "base";
+      if (m === "base") $("kversion").value = "";
+    }
+    $("method").onchange = mode;
+    $("arch").onchange = () => {
+      update();
+      presets();
+      $("method").value = "full";
+      mode();
+    };
+    mode();
     update();
+    presets();
+    mode();
   }
   $("save").onclick = () => {
     const body = { arch: $("arch").value, version: $("ver").value.trim() };
@@ -216,6 +264,17 @@ async function image(importing, chosen = 0) {
         );
       body.packages = $("packages").value;
       body.kernel_id = Number($("kversion").value) || null;
+      Object.assign(body, targetPlan());
+      body.base = $("method").value === "base";
+      if ($("method").value === "derived") {
+        body.parent = $("parent").value;
+        if (!body.parent || !body.kernel_id)
+          return alert("选择冻结基础镜像和自编内核");
+      } else if (
+        !body.apt.includes("openssh-server") &&
+        !confirm("未选择 SSH 服务，网页终端可能不可用。继续？")
+      )
+        return;
     }
     action(importing ? "import" : "build", body);
   };
@@ -258,7 +317,9 @@ async function kernelPage(root) {
         "</p>" +
         (info.archives.length
           ? "<select>" +
-            info.archives.map((a) => "<option>" + esc(a) + "</option>").join("") +
+            info.archives
+              .map((a) => "<option>" + esc(a) + "</option>")
+              .join("") +
             '</select> <button class="load primary">导入并创建基线</button>'
           : "<p>请先在虚拟机安装与目标内核匹配的源码包，例如</p><pre>sudo apt-get update\nsudo apt-get install git linux-source-6.12</pre>") +
         ' <button class="reload">重新检测</button></div>';
@@ -271,7 +332,9 @@ async function kernelPage(root) {
           const candidates = await call("candidates");
           el(".download").innerHTML = candidates.length
             ? "<select>" +
-              candidates.map((n) => "<option>" + esc(n) + "</option>").join("") +
+              candidates
+                .map((n) => "<option>" + esc(n) + "</option>")
+                .join("") +
               "</select> <button>下载并创建基线</button>"
             : "未找到候选包，请在虚拟机运行 sudo apt-get update 后重试。";
           if (candidates.length)
@@ -367,12 +430,17 @@ async function kernelPage(root) {
       const seq = ++epoch,
         list = el(".files");
       list.textContent = "搜索中…";
-      const rows = await call("find", { text: el(".lookup input").value, code });
+      const rows = await call("find", {
+        text: el(".lookup input").value,
+        code,
+      });
       if (seq !== epoch) return;
       list.textContent = rows.length ? "" : "无匹配结果";
       for (const r of rows)
         list.append(
-          button(r.path + (r.line ? ":" + r.line + "  " + r.text : ""), () => open(r.path, r.line)),
+          button(r.path + (r.line ? ":" + r.line + "  " + r.text : ""), () =>
+            open(r.path, r.line),
+          ),
         );
     }
     function sync() {
@@ -444,7 +512,11 @@ async function kernelPage(root) {
             .map(
               (line) =>
                 '<span class="' +
-                (line.startsWith("+") ? "plus" : line.startsWith("-") ? "minus" : "") +
+                (line.startsWith("+")
+                  ? "plus"
+                  : line.startsWith("-")
+                    ? "minus"
+                    : "") +
                 '">' +
                 esc(line) +
                 "</span>",
@@ -461,10 +533,20 @@ async function kernelPage(root) {
         const h = el(".history");
         if (
           !guard() ||
-          !confirm("确认将 " + (all ? "所有源码" : path) + " 恢复到 " + h.selectedOptions[0].text + "？")
+          !confirm(
+            "确认将 " +
+              (all ? "所有源码" : path) +
+              " 恢复到 " +
+              h.selectedOptions[0].text +
+              "？",
+          )
         )
           return;
-        await call("restore", { rev: h.value, head: head || info.history[0][0], path: all ? "" : path });
+        await call("restore", {
+          rev: h.value,
+          head: head || info.history[0][0],
+          path: all ? "" : path,
+        });
         dirty = false;
         info = await call("status");
         sync();

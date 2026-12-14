@@ -1,5 +1,6 @@
 const compilation = (op, data = {}) => api("compile/" + op, data);
 const buildLabels = {
+  queued: "排队中",
   building: "编译中",
   canceling: "正在取消",
   ready: "可用",
@@ -8,14 +9,23 @@ const buildLabels = {
   canceled: "已取消",
 };
 async function compileForm() {
-  const [src, settings] = await Promise.all([api("kernel/status", {}), compilation("list")]);
+  const [src, settings] = await Promise.all([
+    api("kernel/status", {}),
+    compilation("list"),
+  ]);
   if (!src.ready) throw Error("请先在内核管理页导入 Debian 源码");
   if (workspaces.kernel?.dirty?.()) throw Error("请先保存当前编辑的源码");
-  if (settings.busy) throw Error("已有编译或镜像构建任务");
+
   const opts = src.history
     .map(
       ([hash, day, msg]) =>
-        '<option value="' + hash + '">' + hash.slice(0, 9) + " · " + esc(day + " " + msg) + "</option>",
+        '<option value="' +
+        hash +
+        '">' +
+        hash.slice(0, 9) +
+        " · " +
+        esc(day + " " + msg) +
+        "</option>",
     )
     .join("");
   modal(
@@ -24,12 +34,29 @@ async function compileForm() {
       '<option value="baseline">原始基线</option></select>' +
       '<label>配置来源</label><select id="kpreset"><option value="">上传目标 Live 系统的配置文件</option>' +
       settings.configs
-        .map((n) => '<option value="' + esc(n) + '">PXE 虚拟机 · ' + esc(n) + "</option>")
+        .map(
+          (n) =>
+            '<option value="' +
+            esc(n) +
+            '">PXE 虚拟机 · ' +
+            esc(n) +
+            "</option>",
+        )
         .join("") +
       '</select><input id="kfile" type="file"><p>建议使用目标机 /boot/config-$(uname -r)。虚拟机配置可能缺少实机驱动。</p>' +
       '<div class="formRow">模式 <select id="kmode"><option value="incremental">增量（首次自动完整）</option><option value="full">完整 · 清空上次缓存</option></select> 并发 <input id="kthreads" type="number" value="3" min="1" max="4"></div>' +
       '<p>每次编译生成独立版本号。关闭调试符号并重置发行版证书路径。仅用于可信测试环境，内核未做 Secure Boot 签名。</p><button class="primary" id="save">开始编译</button>',
   );
+  $("dialogContent").insertAdjacentHTML(
+    "beforeend",
+    '<label><input type="checkbox" id="linkBuild"> 成功后派生镜像</label><div id="chainOpts" hidden><select id="baseFrom">' +
+      baseOptions() +
+      '</select><input id="nextImage" placeholder="新镜像版本">' +
+      routing() +
+      "</div>",
+  );
+  $("linkBuild").onchange = () =>
+    ($("chainOpts").hidden = !$("linkBuild").checked);
   $("kpreset").onchange = () => ($("kfile").hidden = !!$("kpreset").value);
   $("save").onclick = safe(async () => {
     const values = {
@@ -39,10 +66,20 @@ async function compileForm() {
       jobs: Number($("kthreads").value),
       preset: $("kpreset").value,
     };
+    if ($("linkBuild").checked) {
+      if (!$("baseFrom").value) throw Error("先完整构建冻结基础镜像");
+      values.derive = {
+        arch: "amd64",
+        parent: $("baseFrom").value,
+        version: $("nextImage").value.trim(),
+        ...targetPlan(),
+      };
+    }
     if (!values.name) throw Error("请输入版本名称");
     if (!values.preset) {
       const file = $("kfile").files[0];
-      if (!file || file.size > 1048576) throw Error("请选择 1 MiB 以内的配置文件");
+      if (!file || file.size > 1048576)
+        throw Error("请选择 1 MiB 以内的配置文件");
       values.config = await file.text();
     }
     const button = $("save");
@@ -79,9 +116,10 @@ function buildPage(root) {
       const data = await compilation("list");
       if (n !== seq || disposed) return;
       selectedId = id || selectedId;
-      const current = data.rows.find((row) => row.id === selectedId) || data.rows[0];
+      const current =
+        data.rows.find((row) => row.id === selectedId) || data.rows[0];
       selectedId = current?.id;
-      el(".start").disabled = el(".clear").disabled = data.busy;
+      el(".clear").disabled = data.busy;
       el(".free").textContent =
         "缓存分区剩余 " +
         (data.free / 2 ** 30).toFixed(1) +
@@ -90,7 +128,16 @@ function buildPage(root) {
         (data.demo ? " · 演示模式" : "");
       el(".klist").innerHTML =
         table(
-          ["编号", "名称", "内核版本", "Git 快照", "模式", "状态", "耗时", "操作"],
+          [
+            "编号",
+            "名称",
+            "内核版本",
+            "Git 快照",
+            "模式",
+            "状态",
+            "耗时",
+            "操作",
+          ],
           data.rows.map((row) => {
             const running = ["building", "canceling"].includes(row.status);
             return tr([
@@ -100,7 +147,10 @@ function buildPage(root) {
               row.revision.slice(0, 10),
               (row.mode === "full" ? "完整" : "增量") + " × " + row.jobs,
               esc(buildLabels[row.status] || row.status),
-              Math.max(0, Math.floor((row.finished || Date.now() / 1000) - row.created)) + " 秒",
+              Math.max(
+                0,
+                Math.floor((row.finished || Date.now() / 1000) - row.created),
+              ) + " 秒",
               '<button data-info="' +
                 row.id +
                 '">日志</button>' +
@@ -114,17 +164,26 @@ function buildPage(root) {
                     '">删除</button>'),
             ]);
           }),
-        ) + (current ? "" : '<p class="empty">暂无编译记录。请先在内核管理中导入并保存源码。</p>');
+        ) +
+        (current
+          ? ""
+          : '<p class="empty">暂无编译记录。请先在内核管理中导入并保存源码。</p>');
       el(".klist")
         .querySelectorAll("button")
         .forEach((b) => {
-          if (Number(b.dataset.info) === selectedId) b.closest("tr").classList.add("chosen");
+          if (Number(b.dataset.info) === selectedId)
+            b.closest("tr").classList.add("chosen");
           b.onclick = safe(async () => {
             if (b.dataset.info) return root.load(Number(b.dataset.info));
             if (b.dataset.live) return image(false, Number(b.dataset.live));
             const cancel = !!b.dataset.cancel,
               id = Number(b.dataset.cancel || b.dataset.del);
-            if (!confirm((cancel ? "取消编译" : "删除内核及日志") + " K" + id + "？")) return;
+            if (
+              !confirm(
+                (cancel ? "取消编译" : "删除内核及日志") + " K" + id + "？",
+              )
+            )
+              return;
             await compilation(cancel ? "cancel" : "delete", { id });
             await root.load();
           });
@@ -135,7 +194,8 @@ function buildPage(root) {
         el(".logtitle").textContent = "编译日志";
         return;
       }
-      el(".logtitle").textContent = "K" + current.id + " · " + current.name + " · 日志末尾 180 KB";
+      el(".logtitle").textContent =
+        "K" + current.id + " · " + current.name + " · 日志末尾 180 KB";
       const result = await compilation("log", { id: current.id });
       if (n !== seq || disposed) return;
       const key = current.id + ":" + result.text;
@@ -153,7 +213,10 @@ function buildPage(root) {
                 .replace(/^(\.\.\/linux\/|\.\/)/, "");
               const src = await api("kernel/status", {});
               if (src.history[0][0] !== current.revision)
-                throw Error("当前源码已变化，请先核对快照 " + current.revision.slice(0, 10));
+                throw Error(
+                  "当前源码已变化，请先核对快照 " +
+                    current.revision.slice(0, 10),
+                );
               gotoPage("kernel");
               const k = workspaces.kernel;
               await k.ready;
@@ -167,7 +230,8 @@ function buildPage(root) {
     } catch (e) {
       el(".free").textContent = e.message;
     } finally {
-      if (!disposed && n === seq && root.isConnected) timer = setTimeout(() => root.load(), 2200);
+      if (!disposed && n === seq && root.isConnected)
+        timer = setTimeout(() => root.load(), 2200);
     }
   };
   el(".refresh").onclick = () => root.load();

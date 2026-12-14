@@ -12,7 +12,7 @@ apt-get install -y git xz-utils live-build debootstrap openssh-client python3 py
 bash "$SRC/setup-compiler.sh"
 install -d -m 700 /etc/pxe-console /var/lib/pxe-console
 install -d /opt/pxe-console /var/www/html/live /root/live/managed
-cp -a --no-preserve=ownership "$SRC"/{server.py,terminal.py,compiler.py,kworker.py,kernel-live.sh,kernel.py,catalog.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} /opt/pxe-console/
+cp -a --no-preserve=ownership "$SRC"/{server.py,fleet_ops.py,derive.sh,terminal.py,compiler.py,kworker.py,kernel-live.sh,kernel.py,catalog.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} /opt/pxe-console/
 bash "$SRC/install-vendor-packages.sh" "$SRC" /opt/pxe-console
 chmod +x /opt/pxe-console/build-image.sh
 chmod 755 /opt/pxe-console
@@ -52,10 +52,10 @@ UNIT
 chmod 644 /etc/systemd/system/pxe-console.service
 cat > /var/www/html/boot-managed.ipxe <<BOOT
 #!ipxe
-iseq \${buildarch} arm64 && chain http://$IP:8088/boot/arm64 ||
-iseq \${buildarch} aarch64 && chain http://$IP:8088/boot/arm64 ||
-iseq \${buildarch} x86_64 && chain http://$IP:8088/boot/amd64 ||
-iseq \${buildarch} i386 && chain http://$IP:8088/boot/amd64 ||
+iseq \${buildarch} arm64 && chain http://$IP:8088/boot/arm64?mac=\${net0/mac}&uuid=\${uuid} ||
+iseq \${buildarch} aarch64 && chain http://$IP:8088/boot/arm64?mac=\${net0/mac}&uuid=\${uuid} ||
+iseq \${buildarch} x86_64 && chain http://$IP:8088/boot/amd64?mac=\${net0/mac}&uuid=\${uuid} ||
+iseq \${buildarch} i386 && chain http://$IP:8088/boot/amd64?mac=\${net0/mac}&uuid=\${uuid} ||
 echo Unsupported architecture
 shell
 BOOT

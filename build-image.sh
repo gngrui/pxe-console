@@ -25,6 +25,21 @@ case "$ARCH" in amd64) WEB=x86_64;; arm64) WEB=arm64;; *) exit 2;; esac
 [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || exit 2
 WORK=$(mktemp -d "$BUILD_ROOT/build-${ARCH}-${VERSION}-XXXXXX")
 cd "$WORK"
+echo "$WORK" > "$DEB_DIR/work.path"
+PARENT=${6:-}
+if [[ -n "$PARENT" ]]; then
+    echo '[1/4] 解压冻结基础镜像'
+    mkdir -p config/{packages.chroot,package-lists,includes.chroot/etc,hooks/live}
+    unsquashfs -no-progress -processors 2 -d chroot "$PARENT/filesystem.squashfs"
+    prepare_custom_kernel
+    cp "$KDIR/image.deb" chroot/tmp/pxe-kernel.deb
+    echo "$VERSION" >chroot/etc/pxe-image-version
+    echo "$KREL" >chroot/etc/pxe-kernel-release
+    echo '[2/4] 离线替换内核及模块'
+    unshare --mount --net --fork --pid bash "$BASE/derive.sh" "$KREL"
+    echo '[3/4] 检查 initramfs 并压缩'
+    pack_kernel
+else
 QEMU=()
 if [[ "$ARCH" == arm64 && "$(uname -m)" != aarch64 ]]; then
  QEMU=(--bootstrap-qemu-arch arm64 --bootstrap-qemu-static /usr/bin/qemu-aarch64-static)
@@ -47,6 +62,9 @@ mkdir -p config/package-lists config/includes.chroot/{etc/modules-load.d,etc/sys
 tr ' ' '\n' < "$APT_BASE" > config/package-lists/custom.list.chroot
 cat "$PKGFILE" >> config/package-lists/custom.list.chroot
 # Only install trusted vendor DEBs supplied for the target architecture.
+if [[ ${7:-} == base ]]; then
+    printf '\ninitramfs-tools\nlive-boot-initramfs-tools\nkmod\nbusybox\n' >>config/package-lists/custom.list.chroot
+fi
 mkdir -p config/packages.chroot
 : > local-packages.txt
 shopt -s nullglob
@@ -69,7 +87,7 @@ for deb in "${DEBS[@]}"; do
     install -m 0644 "$deb" "config/packages.chroot/${pkg}_${ver#*:}_${debarch}.deb"
     printf 'Local DEB: %s %s (%s)\n' "$pkg" "$ver" "$debarch"
 done
-(( storcli_found && storcli2_found )) || { echo "错误：缺少 $ARCH 的 StorCLI 或 StorCLI2 DEB"; exit 1; }
+
 shopt -u nullglob
 printf '\n' >> config/package-lists/custom.list.chroot
 cat local-packages.txt >> config/package-lists/custom.list.chroot
@@ -93,6 +111,7 @@ echo "$VERSION" > config/includes.chroot/etc/pxe-image-version
 cat > config/hooks/live/0100-pxe.hook.chroot <<'HOOK'
 #!/bin/sh
 set -e
+getent group sudo >/dev/null || groupadd --system sudo
 id user >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo user
 usermod -aG sudo -s /bin/bash user
 echo 'user:live' | chpasswd
@@ -100,7 +119,7 @@ echo 'root:live123' | chpasswd
 mkdir -p /etc/ssh/sshd_config.d
 printf 'PermitRootLogin yes\nPasswordAuthentication yes\n' > /etc/ssh/sshd_config.d/00-pxe.conf
 # Vendor packages may install under /opt, outside PATH.
-mkdir -p /usr/local/bin
+mkdir -p /usr/local/bin /opt
 legacy=0
 modern=0
 for cli in storcli64 storcli storcli2; do
@@ -111,19 +130,21 @@ for cli in storcli64 storcli storcli2; do
         if [ "$path" != "/usr/local/bin/$cli" ]; then ln -sf "$path" "/usr/local/bin/$cli"; fi
     fi
 done
-if [ "$legacy" != 1 ] || [ "$modern" != 1 ]; then
+if [ "$legacy" -lt @OLD@ ] || [ "$modern" -lt @NEW@ ]; then
     echo "StorCLI executable missing (classic=$legacy, storcli2=$modern)"
     dpkg-query -l 'storcli*' || true
     exit 1
 fi
 command -v python3
-command -v ipmitool
-systemctl enable ssh systemd-networkd pxe-agent
+
+if [ -x /usr/sbin/sshd ]; then systemctl enable ssh; fi
+systemctl enable systemd-networkd pxe-agent
 # Generate distinct host keys at each live boot.
 rm -f /etc/ssh/ssh_host_*
 mkdir -p /etc/systemd/system/ssh.service.d
 printf '[Service]\nExecStartPre=/usr/bin/ssh-keygen -A\n' > /etc/systemd/system/ssh.service.d/keys.conf
 HOOK
+sed -i "s/@OLD@/$storcli_found/g;s/@NEW@/$storcli2_found/g" config/hooks/live/0100-pxe.hook.chroot
 chmod +x config/hooks/live/0100-pxe.hook.chroot
 if [[ -n "$KDIR" ]]; then
     prepare_custom_kernel
@@ -131,6 +152,8 @@ if [[ -n "$KDIR" ]]; then
 else
     lb build
 fi
+fi
+echo '[4/4] 验证发布文件'
 test -f chroot/etc/pxe-agent.json
 grep -q '^user:' chroot/etc/passwd
 test -f chroot/etc/ssh/sshd_config.d/00-pxe.conf
@@ -141,6 +164,12 @@ done
 unsquashfs -cat binary/live/filesystem.squashfs etc/ssh/sshd_config.d/00-pxe.conf | grep -qx 'PasswordAuthentication yes'
 unsquashfs -cat binary/live/filesystem.squashfs etc/pxe-image-version | grep -Fxq "$VERSION"
 test -f binary/live/filesystem.squashfs
+if [[ ${7:-} == base ]]; then
+    unsquashfs -l binary/live/filesystem.squashfs >base-files.txt
+    for f in sbin/mkinitramfs sbin/depmod var/lib/dpkg/status; do
+        grep -Fq "/$f" base-files.txt || { echo "缺少派生依赖 $f"; exit 1; }
+    done
+fi
 DEST="$WEBROOT/live/$WEB/versions/$VERSION"
 mkdir -p "$(dirname "$DEST")"
 chmod 755 "$WEBROOT/live/$WEB" "$(dirname "$DEST")"
@@ -157,11 +186,14 @@ else
 fi
 cp binary/live/filesystem.squashfs "$STAGE/"
 python3 "$BASE/package_manifest.py" "$STAGE/filesystem.squashfs" "$APT_BASE" "$PKGFILE" local-packages.txt "$ARCH" "$DEB_DIR/local.json" > "$STAGE/packages.json"
+if [[ -n "$PARENT" ]]; then
+    python3 "$BASE/fleet_ops.py" "$PARENT/packages.json" "$STAGE/packages.json"
+fi
 unsquashfs -l "$STAGE/filesystem.squashfs" > image-files.txt
-grep -Eq '/usr/local/bin/(storcli64|storcli)$' image-files.txt
-grep -q '/usr/local/bin/storcli2$' image-files.txt
+if grep -Eq '^storcli(64)?$' local-packages.txt; then grep -Eq '/usr/local/bin/(storcli64|storcli)$' image-files.txt; fi
+if grep -qx storcli2 local-packages.txt; then grep -q '/usr/local/bin/storcli2$' image-files.txt; fi
 grep -q '/usr/bin/python3$' image-files.txt
-grep -q '/usr/bin/ipmitool$' image-files.txt || grep -q '/usr/sbin/ipmitool$' image-files.txt
+grep -q '/usr/local/sbin/pxe-agent$' image-files.txt
 (cd "$STAGE"; sha256sum vmlinuz initrd.img filesystem.squashfs > SHA256SUMS)
 chmod -R a+rX "$STAGE"
 mv -T "$STAGE" "$DEST"

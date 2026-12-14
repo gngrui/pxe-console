@@ -7,7 +7,10 @@ const $ = (id) => document.getElementById(id);
 const esc = (x) =>
   String(x ?? "").replace(
     /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
   );
 const obj = (x) => {
   try {
@@ -41,6 +44,9 @@ const status = (x) =>
   esc(x) +
   "</span>";
 const titles = {
+  storage: "存储管理",
+  tree: "派生关系",
+  tasks: "构建任务",
   devices: "设备管理",
   images: "镜像管理",
   catalog: "软件包管理",
@@ -52,9 +58,15 @@ const titles = {
 };
 async function api(path, data) {
   let r = await fetch("/api/" + path, {
-    signal: data === undefined ? AbortSignal.timeout(path === "presence" ? 3000 : 30000) : undefined,
+    signal:
+      data === undefined
+        ? AbortSignal.timeout(path === "presence" ? 3000 : 30000)
+        : undefined,
     method: data === undefined ? "GET" : "POST",
-    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   let j = await r.json();
@@ -71,7 +83,8 @@ async function refresh() {
     if (auth !== token) return;
     state = next;
     for (const d of state.devices) d.received = performance.now();
-    for (const id of selected) if (!state.devices.some((d) => d.id === id)) selected.delete(id);
+    for (const id of selected)
+      if (!state.devices.some((d) => d.id === id)) selected.delete(id);
     updateStatus();
     $("connection").textContent = "● 已连接";
     if (document.activeElement !== $("search") && $("popup").hidden) render();
@@ -114,7 +127,10 @@ function modal(html, wide = false) {
     cancel.textContent = "取消";
     cancel.onclick = () => $("modal").close();
     foot.append(cancel, save);
-    if (body.lastElementChild?.tagName === "P" && !body.lastElementChild.textContent.trim())
+    if (
+      body.lastElementChild?.tagName === "P" &&
+      !body.lastElementChild.textContent.trim()
+    )
       body.lastElementChild.remove();
   }
   foot.hidden = !foot.children.length;
@@ -132,7 +148,11 @@ async function action(path, data) {
   }
 }
 const metric = (name, value) =>
-  '<div class="card"><small>' + name + '</small><div class="metric">' + value + "</div></div>";
+  '<div class="card"><small>' +
+  name +
+  '</small><div class="metric">' +
+  value +
+  "</div></div>";
 function table(cols, rows) {
   return (
     '<div class="tablewrap"><table><thead><tr>' +
@@ -142,32 +162,52 @@ function table(cols, rows) {
     "</tbody></table></div>"
   );
 }
-const tr = (c) => "<tr>" + c.map((x) => "<td>" + x + "</td>").join("") + "</tr>";
+const tr = (c) =>
+  "<tr>" + c.map((x) => "<td>" + x + "</td>").join("") + "</tr>";
 function render() {
   if (!state.devices) return;
   $("title").textContent = titles[page];
   document
     .querySelectorAll("nav button")
     .forEach((b) => b.classList.toggle("active", b.dataset.page === page));
-  if (page === "catalog" || page === "kernel" || page === "builds") return extensionPage(page);
+  if (page === "catalog" || page === "kernel" || page === "builds")
+    return extensionPage(page);
+  if (["storage", "tree", "tasks"].includes(page)) return safe(monitor)(page);
   let h = "";
   if (page === "devices") {
     let ds = state.devices.filter((d) =>
-      (d.ip + " " + d.serial + " " + d.inventory).toLowerCase().includes(search.toLowerCase()),
+      (d.ip + " " + d.serial + " " + d.inventory)
+        .toLowerCase()
+        .includes(search.toLowerCase()),
     );
     h =
       '<div class="cards">' +
       metric("已识别设备", state.devices.length) +
       metric("在线设备", state.devices.filter((d) => online(d)).length) +
       metric("镜像版本", state.images.length) +
-      metric("待执行任务", state.jobs.filter((j) => j.status === "queued").length) +
+      metric(
+        "待执行任务",
+        state.jobs.filter((j) => j.status === "queued").length,
+      ) +
       '</div><div class="panel"><div class="toolbar"><input id="search" placeholder="搜索 IP / SN / 型号" value="' +
       esc(search) +
-      '"><button id="all">全选当前</button><button id="none">清空选择</button><button id="dispatch" class="primary">下发任务（' +
+      '"><button id="all">全选当前</button><button id="none">清空选择</button><button data-assign>指定镜像</button><button id="dispatch" class="primary">下发任务（' +
       selected.size +
       "）</button></div>" +
       table(
-        ["选择", "状态", "最近心跳", "IP 地址", "整机 SN", "型号", "镜像", "硬盘", "操作"],
+        [
+          "选择",
+          "状态",
+          "最近心跳",
+          "IP 地址",
+          "整机 SN",
+          "型号",
+          "当前镜像",
+          "下次启动",
+          "完整扫描",
+          "硬盘",
+          "操作",
+        ],
         ds.map((d) => {
           let i = obj(d.inventory);
           return tr([
@@ -182,7 +222,13 @@ function render() {
             esc(d.serial),
             esc(i.model),
             esc(i.image),
-            (i.disks?.blockdevices || []).filter((x) => x.type === "disk").length,
+            esc(
+              state.bindings?.find((r) => r.owner === d.id)?.version ||
+                "跟随默认",
+            ),
+            ageScan(i),
+            (i.disks?.blockdevices || []).filter((x) => x.type === "disk")
+              .length,
             '<button data-detail="' +
               d.id +
               '">硬件详情</button><button data-ssh="' +
@@ -195,7 +241,9 @@ function render() {
           ]);
         }),
       ) +
-      (!ds.length ? '<div class="empty">暂无设备，等待 PXE Client 注册。</div>' : "") +
+      (!ds.length
+        ? '<div class="empty">暂无设备，等待 PXE Client 注册。</div>'
+        : "") +
       "</div>";
   }
   if (page === "images") {
@@ -203,19 +251,38 @@ function render() {
       '<div class="cards">' +
       ["amd64", "arm64"]
         .map((a) =>
-          metric(a + " 当前下发", esc(state.routes.find((r) => r.arch === a)?.version || "未设置")),
+          metric(
+            a + " 当前下发",
+            esc(state.routes.find((r) => r.arch === a)?.version || "未设置"),
+          ),
         )
         .join("") +
       '</div><div class="panel"><div class="toolbar"><button class="primary" id="build">＋ 构建版本</button><button id="import">导入已有版本</button><button id="pkgManage">软件包管理</button></div>' +
       table(
         ["架构", "版本", "内核", "状态", "创建时间", "操作"],
         state.images.map((i) => {
-          let active = state.routes.some((r) => r.arch === i.arch && r.version === i.version);
+          let active = state.routes.some(
+            (r) => r.arch === i.arch && r.version === i.version,
+          );
           return tr([
             esc(i.arch),
-            "<strong>" + esc(i.version) + "</strong>",
+            "<strong>" +
+              esc(i.version) +
+              "</strong>" +
+              (i.kind === "base"
+                ? " · 冻结"
+                : i.parent
+                  ? " ← " + esc(i.parent)
+                  : ""),
             i.kernel_id ? "K" + i.kernel_id : "默认 / 外部",
-            status(i.status) + (active ? ' <span class="pill good">下发中</span>' : ""),
+            status(
+              {
+                queued: "等待",
+                blocked: "依赖失败",
+                building: "构建中",
+                canceled: "已撤回",
+              }[i.status] || i.status,
+            ) + (active ? ' <span class="pill good">下发中</span>' : ""),
             date(i.created),
             '<div class="row-actions"><button data-packages="' +
               i.id +
@@ -229,10 +296,21 @@ function render() {
                 : i.status === "ready"
                   ? '<button data-activate="' + i.id + '">启用</button>'
                   : "") +
+              (i.kind === "base" && i.status === "ready"
+                ? '<button data-derive="' +
+                  i.id +
+                  '">派生</button><button data-unlock="' +
+                  i.id +
+                  '">解锁</button>'
+                : "") +
               '<button class="danger" data-delete="' +
               i.id +
               '" ' +
-              (active || i.status === "building" ? 'disabled title="请先停用版本或等待构建结束"' : "") +
+              (active ||
+              (i.kind === "base" && i.status === "ready") ||
+              ["building", "queued"].includes(i.status)
+                ? 'disabled title="请先停用版本或等待构建结束"'
+                : "") +
               ">删除</button></div>",
           ]);
         }),
@@ -249,7 +327,10 @@ function render() {
             esc(s.name),
             s.timeout + " 秒",
             esc(s.body.slice(0, 70)),
-            '<button data-script="' + s.id + '">编辑</button>' + removeButton("scripts", s),
+            '<button data-script="' +
+              s.id +
+              '">编辑</button>' +
+              removeButton("scripts", s),
           ]),
         ),
       ) +
@@ -264,9 +345,14 @@ function render() {
           tr([
             esc(w.name),
             obj(w.steps)
-              .map((id) => esc(state.scripts.find((s) => s.id === id)?.name || id))
+              .map((id) =>
+                esc(state.scripts.find((s) => s.id === id)?.name || id),
+              )
               .join(" → "),
-            '<button data-workflow="' + w.id + '">编辑</button>' + removeButton("workflows", w),
+            '<button data-workflow="' +
+              w.id +
+              '">编辑</button>' +
+              removeButton("workflows", w),
           ]),
         ),
       ) +
@@ -283,7 +369,10 @@ function render() {
             esc(state.devices.find((d) => d.id === j.device)?.ip || j.device),
             status(j.status),
             date(j.created),
-            '<button data-job="' + j.id + '">查看结果</button>' + removeButton("jobs", j),
+            '<button data-job="' +
+              j.id +
+              '">查看结果</button>' +
+              removeButton("jobs", j),
           ]),
         ),
       ) +
@@ -304,7 +393,9 @@ function render() {
       $("search").setSelectionRange(pos, pos);
     };
     $("all").onclick = () => {
-      document.querySelectorAll("[data-check]").forEach((c) => selected.add(c.dataset.check));
+      document
+        .querySelectorAll("[data-check]")
+        .forEach((c) => selected.add(c.dataset.check));
       render();
     };
     $("none").onclick = () => {
@@ -316,7 +407,9 @@ function render() {
   document.querySelectorAll("[data-check]").forEach(
     (c) =>
       (c.onchange = () => {
-        c.checked ? selected.add(c.dataset.check) : selected.delete(c.dataset.check);
+        c.checked
+          ? selected.add(c.dataset.check)
+          : selected.delete(c.dataset.check);
         $("dispatch").textContent = "下发任务（" + selected.size + "）";
       }),
   );
@@ -327,7 +420,9 @@ function render() {
   bind("remove-row", removeRow);
   document
     .querySelectorAll("[data-offline]")
-    .forEach((b) => (b.onclick = () => removeRow("devices:" + b.dataset.offline)));
+    .forEach(
+      (b) => (b.onclick = () => removeRow("devices:" + b.dataset.offline)),
+    );
   bind("packages", (id) => imagePackages(state.images.find((x) => x.id == id)));
   bind("delete", (id) => {
     let i = state.images.find((x) => x.id == id);
@@ -339,24 +434,34 @@ function render() {
         ' 的已发布镜像文件及版本记录。构建日志保留。</p><label>输入版本号确认</label><input id="confirmVersion" autocomplete="off"><button class="danger" id="save">永久删除</button>',
     );
     $("save").onclick = () =>
-      action("delete-image", { arch: i.arch, version: i.version, confirm: $("confirmVersion").value });
+      action("delete-image", {
+        arch: i.arch,
+        version: i.version,
+        confirm: $("confirmVersion").value,
+      });
   });
   bind("deactivate", (id) => {
     let i = state.images.find((x) => x.id == id);
-    if (confirm("停用后该架构将无法 PXE 启动，确定停用？")) action("deactivate", i);
+    if (confirm("停用后该架构将无法 PXE 启动，确定停用？"))
+      action("deactivate", i);
   });
   bind("detail", (id) => detail(state.devices.find((d) => d.id === id)));
   bind("ssh", ssh);
   bind("log", async (id) => {
     try {
-      modal("<h2>构建日志</h2><pre>" + esc((await api("log?id=" + id)).log) + "</pre>");
+      modal(
+        "<h2>构建日志</h2><pre>" +
+          esc((await api("log?id=" + id)).log) +
+          "</pre>",
+      );
     } catch (e) {
       notice(e.message);
     }
   });
   bind("activate", (id) => {
     let i = state.images.find((i) => i.id == id);
-    if (confirm("切换 " + i.arch + " 默认下发版本至 " + i.version + "？")) action("activate", i);
+    if (confirm("切换 " + i.arch + " 默认下发版本至 " + i.version + "？"))
+      action("activate", i);
   });
   bind("script", (id) => script(state.scripts.find((s) => s.id == id)));
   bind("workflow", (id) => workflow(state.workflows.find((w) => w.id == id)));
@@ -370,7 +475,13 @@ function render() {
         obj(j.results)
           .map(
             (r) =>
-              "<h3>步骤 " + (r.index + 1) + " / exit " + r.rc + "</h3><pre>" + esc(r.output) + "</pre>",
+              "<h3>步骤 " +
+              (r.index + 1) +
+              " / exit " +
+              r.rc +
+              "</h3><pre>" +
+              esc(r.output) +
+              "</pre>",
           )
           .join(""),
     );
@@ -386,7 +497,10 @@ function render() {
 async function imagePackages(i) {
   try {
     let p = await api(
-      "image-packages?arch=" + encodeURIComponent(i.arch) + "&version=" + encodeURIComponent(i.version),
+      "image-packages?arch=" +
+        encodeURIComponent(i.arch) +
+        "&version=" +
+        encodeURIComponent(i.version),
     );
     modal(
       "<h2>软件包 · " +
@@ -403,13 +517,19 @@ async function imagePackages(i) {
         "</div><h3>指定安装的软件包</h3>" +
         table(
           ["来源", "软件包", "版本", "架构"],
-          p.requested.map((x) => tr([esc(x.source), esc(x.name), esc(x.version), esc(x.arch)])),
+          p.requested.map((x) =>
+            tr([esc(x.source), esc(x.name), esc(x.version), esc(x.arch)]),
+          ),
         ) +
-        (p.missing.length ? '<p class="hw-muted">未安装：' + esc(p.missing.join(", ")) + "</p>" : "") +
+        (p.missing.length
+          ? '<p class="hw-muted">未安装：' + esc(p.missing.join(", ")) + "</p>"
+          : "") +
         "<details><summary>完整 Debian 软件包（含依赖）</summary>" +
         table(
           ["软件包", "版本", "架构"],
-          p.installed.map((x) => tr([esc(x.name), esc(x.version), esc(x.arch)])),
+          p.installed.map((x) =>
+            tr([esc(x.name), esc(x.version), esc(x.arch)]),
+          ),
         ) +
         '</details><div class="toolbar"><button id="packageExport">导出软件包 JSON</button></div>',
       true,
@@ -504,31 +624,51 @@ function workflow(w = {}) {
       draw();
     } else alert("请先创建脚本");
   };
-  $("save").onclick = () => action("workflow", { id: w.id, name: $("name").value, steps });
+  $("save").onclick = () =>
+    action("workflow", { id: w.id, name: $("name").value, steps });
 }
 function dispatch(ids = [...selected]) {
   if (!ids.length) return notice("请先选择设备");
   const targets = ids.map((id) => state.devices.find((d) => d.id === id));
   if (targets.some((d) => !d)) return notice("设备列表已变化，请重新选择");
   const choices = [...sessions].filter(
-    (s) => ids.length === 1 && s.id === ids[0] && !s.outputOnly && !s.watching && s.status === "已连接",
+    (s) =>
+      ids.length === 1 &&
+      s.id === ids[0] &&
+      !s.outputOnly &&
+      !s.watching &&
+      s.status === "已连接",
   );
   const opts = (rows, kind) =>
     rows
-      .map((row) => '<option value="' + kind + ":" + row.id + '">' + esc(row.name) + "</option>")
+      .map(
+        (row) =>
+          '<option value="' +
+          kind +
+          ":" +
+          row.id +
+          '">' +
+          esc(row.name) +
+          "</option>",
+      )
       .join("");
   modal(
     "<h2>下发脚本或功能 · " +
       ids.length +
       ' 台设备</h2><div class="targets">' +
-      targets.map((d) => esc(d.ip) + " / " + esc(d.serial) + " · " + health(d)).join("<br>") +
+      targets
+        .map((d) => esc(d.ip) + " / " + esc(d.serial) + " · " + health(d))
+        .join("<br>") +
       '</div><label>执行内容</label><select id="wf"><optgroup label="功能编排">' +
       opts(state.workflows, "workflow") +
       '</optgroup><optgroup label="单个脚本">' +
       opts(state.scripts, "script") +
       '</optgroup></select><label>关联终端</label><select id="watch"><option value="">不关联，仅保存执行记录</option><option value="new">新建输出终端（每台设备一个）</option>' +
       choices
-        .map((s, i) => '<option value="' + i + '">已有 SSH · ' + esc(s.name) + "</option>")
+        .map(
+          (s, i) =>
+            '<option value="' + i + '">已有 SSH · ' + esc(s.name) + "</option>",
+        )
         .join("") +
       '</select><p>任务以 root 运行，离线设备上线后领取。关联后可查看只读输出，关闭终端不会取消任务。</p><button id="save" class="primary">确认下发</button>',
   );
@@ -540,13 +680,26 @@ function dispatch(ids = [...selected]) {
     const [kind, id] = $("wf").value.split(":"),
       watch = $("watch").value;
     const session = watch && watch !== "new" ? choices[Number(watch)] : null;
-    if (session && (!sessions.has(session) || session.watching)) return alert("终端不可用，请重新选择");
-    if (!confirm("确定向 " + ids.length + " 台设备下发「" + $("wf").selectedOptions[0].text + "」？"))
+    if (session && (!sessions.has(session) || session.watching))
+      return alert("终端不可用，请重新选择");
+    if (
+      !confirm(
+        "确定向 " +
+          ids.length +
+          " 台设备下发「" +
+          $("wf").selectedOptions[0].text +
+          "」？",
+      )
+    )
       return;
     const btn = $("save");
     btn.disabled = true;
     try {
-      const reply = await api("dispatch", { [kind]: id, devices: ids, watch: !!watch });
+      const reply = await api("dispatch", {
+        [kind]: id,
+        devices: ids,
+        watch: !!watch,
+      });
       $("modal").close();
       if (watch) for (const j of reply.jobs) watchJob(j, session);
       await refresh();
@@ -563,7 +716,9 @@ function removeButton(table, row) {
     ":" +
     row.id +
     '" ' +
-    (table === "jobs" && row.status === "running" ? 'disabled title="运行中不可删除"' : "") +
+    (table === "jobs" && row.status === "running"
+      ? 'disabled title="运行中不可删除"'
+      : "") +
     ">" +
     (table === "jobs" && row.status === "queued" ? "取消并删除" : "删除") +
     "</button>"
@@ -576,7 +731,10 @@ async function removeRow(value) {
   const target = table === "devices" ? row.ip + " / " + row.serial : row.name;
   const msg = {
     devices: "删除离线设备，保留历史执行记录。再次签到会重新注册。",
-    jobs: row.status === "queued" ? "取消排队并删除此任务。" : "永久删除本次执行记录和输出。",
+    jobs:
+      row.status === "queued"
+        ? "取消排队并删除此任务。"
+        : "永久删除本次执行记录和输出。",
     scripts: "删除此脚本。",
     workflows: "删除此功能，保留脚本及已下发的任务。",
   };
@@ -599,7 +757,8 @@ async function removeRow(value) {
     created: row.created,
   });
 }
-const clean = (v) => (v === null || v === undefined || v === "" ? "—" : String(v));
+const clean = (v) =>
+  v === null || v === undefined || v === "" ? "—" : String(v);
 const arr = (v) => (Array.isArray(v) ? v : []);
 const commandText = (v) => (typeof v === "string" ? v : v?.text || "");
 function fields(text) {
@@ -615,10 +774,13 @@ function memoryModules(value) {
     .split(/\n(?=Handle\s)/)
     .filter((x) => /\bMemory Device\s*\n/.test(x))
     .map(fields)
-    .filter((x) => x.Size && !/No Module Installed|Not Installed|^0\s/i.test(x.Size));
+    .filter(
+      (x) => x.Size && !/No Module Installed|Not Installed|^0\s/i.test(x.Size),
+    );
 }
 function sizeText(n) {
-  if (n === null || n === undefined || n === "" || !Number.isFinite(Number(n))) return "—";
+  if (n === null || n === undefined || n === "" || !Number.isFinite(Number(n)))
+    return "—";
   let v = Number(n);
   return v >= 1e12
     ? (v / 1e12).toFixed(2) + " TB"
@@ -665,7 +827,17 @@ function inventoryGroups(d) {
     },
     {
       name: "磁盘",
-      columns: ["设备", "型号", "序列号", "固件", "容量", "接口", "HCTL", "WWN", "SMART"],
+      columns: [
+        "设备",
+        "型号",
+        "序列号",
+        "固件",
+        "容量",
+        "接口",
+        "HCTL",
+        "WWN",
+        "SMART",
+      ],
       rows: disks.map((x) => {
         let smart = i.smart?.[x.path || "/dev/" + x.name] || {};
         return [
@@ -700,7 +872,16 @@ function inventoryGroups(d) {
     },
     {
       name: "网卡",
-      columns: ["接口", "MAC", "状态", "速率", "IP", "驱动", "固件", "PCI 地址"],
+      columns: [
+        "接口",
+        "MAC",
+        "状态",
+        "速率",
+        "IP",
+        "驱动",
+        "固件",
+        "PCI 地址",
+      ],
       rows: nics.map((n) => {
         let f = fields(commandText(n.driver_firmware)),
           ips = arr(addresses.find((a) => a.ifname === n.name)?.addr_info)
@@ -721,9 +902,16 @@ function inventoryGroups(d) {
     {
       name: "BIOS 参数",
       columns: ["参数", "值"],
-      rows: Object.entries(i.bios_params || {}).map(([k, v]) => [k.split("/").pop(), v]),
+      rows: Object.entries(i.bios_params || {}).map(([k, v]) => [
+        k.split("/").pop(),
+        v,
+      ]),
     },
-    { name: "BMC", columns: ["项目", "值"], rows: Object.entries(fields(commandText(i.bmc))) },
+    {
+      name: "BMC",
+      columns: ["项目", "值"],
+      rows: Object.entries(fields(commandText(i.bmc))),
+    },
   ];
   for (let [tool, r] of Object.entries(i.raid || {})) {
     let data;
@@ -738,7 +926,8 @@ function inventoryGroups(d) {
         rows.push([path, v]);
         return;
       }
-      for (let [k, x] of Object.entries(v)) walk(x, path ? path + " / " + k : k);
+      for (let [k, x] of Object.entries(v))
+        walk(x, path ? path + " / " + k : k);
     }
     if (data) walk(data, "");
     else rows = Object.entries(fields(commandText(r)));
@@ -765,11 +954,18 @@ function exportInventory(d, format) {
   let i = obj(d.inventory),
     groups = inventoryGroups(d),
     name =
-      "hardware-" + d.ip.replace(/[^a-zA-Z0-9.-]/g, "_") + "-" + new Date().toISOString().slice(0, 10);
+      "hardware-" +
+      d.ip.replace(/[^a-zA-Z0-9.-]/g, "_") +
+      "-" +
+      new Date().toISOString().slice(0, 10);
   if (format === "json")
     return downloadFile(
       name + ".json",
-      JSON.stringify({ ip: d.ip, serial: d.serial, seen: d.seen, groups, raw: i }, null, 2),
+      JSON.stringify(
+        { ip: d.ip, serial: d.serial, seen: d.seen, groups, raw: i },
+        null,
+        2,
+      ),
       "application/json",
     );
   let lines = [];
@@ -778,7 +974,11 @@ function exportInventory(d, format) {
     for (let r of g.rows) lines.push(["", ...r].map(csvCell).join(","));
     lines.push("");
   }
-  downloadFile(name + ".csv", "\uFEFF" + lines.join("\r\n"), "text/csv;charset=utf-8");
+  downloadFile(
+    name + ".csv",
+    "\uFEFF" + lines.join("\r\n"),
+    "text/csv;charset=utf-8",
+  );
 }
 function detail(d) {
   let i = obj(d.inventory),
@@ -797,8 +997,13 @@ function detail(d) {
       esc(d.serial) +
       "</p>" +
       badge(d) +
+      "　上次完整扫描 " +
+      ageScan(i) +
       '</div><div class="hw-export"><button id="exportCsv">导出 CSV</button><button id="exportJson">导出 JSON</button></div></div><div class="cards">' +
-      metric("磁盘（OS 可见）", Array.isArray(i.disks?.blockdevices) ? disk.rows.length : "—") +
+      metric(
+        "磁盘（OS 可见）",
+        Array.isArray(i.disks?.blockdevices) ? disk.rows.length : "—",
+      ) +
       metric("内存条（已识别）", mem.rows.length || "—") +
       metric("网卡（已识别）", nic.rows.length || "—") +
       '</div><div class="hw-tabs" role="tablist"><button data-hwtab="overview" class="active">概览</button><button data-hwtab="disk">磁盘</button><button data-hwtab="memory">内存</button><button data-hwtab="net">网卡</button><button data-hwtab="firmware">BIOS / BMC</button><button data-hwtab="raid">RAID</button><button data-hwtab="raw">原始数据</button></div><div id="hwBody"></div>',
@@ -864,14 +1069,17 @@ function detail(d) {
       html +=
         '<p class="hw-muted">仅显示 TYPE=disk，排除 loop、光驱等；硬件 RAID 下可能为逻辑盘。物理盘信息请查看 RAID 页。</p>';
     if (t === "raid" && groups.some((g) => g.name.startsWith("RAID")))
-      html += '<p class="hw-muted">完整厂商输出保留在原始数据和 JSON 导出中。</p>';
+      html +=
+        '<p class="hw-muted">完整厂商输出保留在原始数据和 JSON 导出中。</p>';
     $("hwBody").innerHTML = html;
     document.querySelectorAll("[data-hwtab]").forEach((b) => {
       b.classList.toggle("active", b.dataset.hwtab === t);
       b.setAttribute("aria-selected", String(b.dataset.hwtab === t));
     });
   }
-  document.querySelectorAll("[data-hwtab]").forEach((b) => (b.onclick = () => show(b.dataset.hwtab)));
+  document
+    .querySelectorAll("[data-hwtab]")
+    .forEach((b) => (b.onclick = () => show(b.dataset.hwtab)));
   $("exportCsv").onclick = () => exportInventory(d, "csv");
   $("exportJson").onclick = () => exportInventory(d, "json");
   show("overview");

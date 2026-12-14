@@ -11,7 +11,7 @@ import threading
 from pathlib import Path
 from validate_storcli import validate
 
-REQUIRED = set("openssh-server python3 util-linux sudo iproute2 ipmitool".split())
+REQUIRED = set("python3 util-linux iproute2".split())
 ARCHES = ("amd64", "arm64")
 
 
@@ -35,7 +35,7 @@ def inspect(path, arch):
         version=info["Version"],
         arch=info["Architecture"],
         depends=info.get("Depends", ""),
-        required=name.startswith("storcli"),
+        required=False,
         valid=True,
         file=path.name,
     )
@@ -171,10 +171,6 @@ class Catalog:
                 raise ValueError(
                     "同名包只能选一个来源：" + ", ".join(sorted(names & apt))
                 )
-            if not any(n.startswith("storcli2") for n in names) or not any(
-                n.startswith("storcli") and not n.startswith("storcli2") for n in names
-            ):
-                raise ValueError("缺少 StorCLI 或 StorCLI2")
             folder.mkdir(mode=0o700)
             try:
                 (folder / "apt.txt").write_text("\n".join(sorted(apt)) + "\n")

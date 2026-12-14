@@ -47,6 +47,19 @@ def busy(c):
     )
 
 
+def busy_other(c, num):
+    return (
+        c.execute(
+            "SELECT 1 FROM kernels WHERE id<>? AND status IN ('building','queued','canceling')",
+            (num,),
+        ).fetchone()
+        or c.execute(
+            "SELECT 1 FROM images WHERE status IN ('building','queued') AND (kernel_id IS NULL OR kernel_id<>?)",
+            (num,),
+        ).fetchone()
+    )
+
+
 class Compiler:
     def __init__(self, data, kernel, db, demo):
         self.root = data / "kernels"
@@ -99,7 +112,10 @@ class Compiler:
                 self.cancel.set()
                 subprocess.run(["systemctl", "stop", "--no-block", UNIT], check=False)
                 return dict(ok=True)
-            if busy(c):
+            if op != "start" and (
+                busy(c)
+                or c.execute("SELECT 1 FROM kernels WHERE status='queued'").fetchone()
+            ):
                 raise ValueError("已有编译或镜像构建任务")
             if op == "clear":
                 if CACHE.is_symlink():
@@ -156,8 +172,13 @@ class Compiler:
                 (name, rev, mode, jobs, time.time()),
             ).lastrowid
             folder = self.folder(num)
-            folder.mkdir()
+            folder.mkdir(exist_ok=True)
             (folder / "input.config").write_text(config)
+            if b.get("derive"):
+                self.reserve(c, b["derive"], num)
+            if busy_other(c, num):
+                c.execute("UPDATE kernels SET status='queued' WHERE id=?", (num,))
+                return dict(id=num)
             c.commit()
             self.cancel.clear()
             threading.Thread(

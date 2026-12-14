@@ -29,6 +29,9 @@ HOOK
 custom_live() {
     lb bootstrap
     lb chroot
+    pack_kernel
+}
+pack_kernel() {
     local k="$KREL"
     test -s "chroot/boot/vmlinuz-$k"
     test -s "chroot/boot/initrd.img-$k"

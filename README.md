@@ -1,5 +1,6 @@
-# PXE Fleet 管理控制台 0.6
+# PXE Fleet 管理控制台 0.7
 
+当前升级及测试步骤见 [v0.7 验证指南](docs/v0.7.md)。以下为历史版本说明，冲突处以新指南为准。
 面向隔离的硬件实验网。Python 3 + python3-websockets + SQLite + 原生 HTML/CSS/JS；管理端需要 root（运行 live-build），无 Node/npm 或 Python pip 运行依赖。现有 DHCP/TFTP/Nginx 不需重建。
 
 ## v0.6 · 内核管理与软件包管理

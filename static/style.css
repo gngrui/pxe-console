@@ -822,3 +822,10 @@ dialog:has(#key) #closeModal {
 #kfile {
   margin-top: 6px;
 }
+.family details{margin:12px 0;border:1px solid #b4c1cf;padding:0;background:white}
+.family summary{background:#edf3f9;cursor:pointer;padding:10px}
+.family details>div{margin-left:28px;padding:10px 16px;border-left:1px solid #97a9bb;border-bottom:1px solid #e6ebef}
+.family button{margin-left:12px}
+#chainOpts,#presetBar{margin:10px 0}
+#chainOpts input,#chainOpts select,#parent{margin:6px 0}
+[hidden]{display:none!important}

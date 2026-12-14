@@ -185,7 +185,10 @@ def test(d):
     )["head"]
     n = api("compile/start", dict(job, revision=h3))["id"]
     reject("compile/clear", {})
-    reject("compile/start", job)
+    queued = api("compile/start", job)["id"]
+    assert status(queued)["status"] == "queued"
+    api("fleet", dict(op="cancel", kind="kernel", id=queued))
+    assert status(queued)["status"] == "canceled"
     time.sleep(0.3)
     api("compile/cancel", dict(id=n))
     assert wait(n)["status"] == "canceled"

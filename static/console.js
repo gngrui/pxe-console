@@ -1,4 +1,5 @@
 const icons = {
+  chip: "M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M2 9H5M2 15H5M19 9H22M19 15H22M9 19V22M15 19V22",
   server: "M3 3h18v7H3zM3 14h18v7H3zM6 6h2m-2 11h2",
   info: "M2 3h20v14H2zM12 17v4m-5 0h10M6 13V9m5 4V6m5 7v-3",
   term: "M2 4h20v16H2zM6 9l3 3-3 3m6 0h6",
@@ -15,7 +16,9 @@ document
   .forEach((b) =>
     b.insertAdjacentHTML(
       "afterbegin",
-      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + icons[b.dataset.icon] + '"/></svg>',
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' +
+        icons[b.dataset.icon] +
+        '"/></svg>',
     ),
   );
 let current = null,
@@ -43,7 +46,9 @@ function bindRows() {
       id = b.dataset.detail;
     function choose() {
       current = id;
-      document.querySelectorAll("tr.chosen").forEach((r) => r.classList.remove("chosen"));
+      document
+        .querySelectorAll("tr.chosen")
+        .forEach((r) => r.classList.remove("chosen"));
       row.classList.add("chosen");
     }
     if (current === id) choose();
@@ -86,7 +91,10 @@ const menus = {
     ["构建版本", "build"],
     ["导入已有版本", "import"],
   ],
-  view: [...Object.entries(titles).map(([id, name]) => [name, id]), ["显示 / 收起终端", "dock"]],
+  view: [
+    ...Object.entries(titles).map(([id, name]) => [name, id]),
+    ["显示 / 收起终端", "dock"],
+  ],
   help: [["关于 PXE Fleet", "about"]],
 };
 function showMenu(key, x, y) {
@@ -98,8 +106,10 @@ function showMenu(key, x, y) {
     popup.append(b);
   }
   popup.hidden = false;
-  popup.style.left = Math.max(0, Math.min(x, innerWidth - popup.offsetWidth)) + "px";
-  popup.style.top = Math.max(0, Math.min(y, innerHeight - popup.offsetHeight)) + "px";
+  popup.style.left =
+    Math.max(0, Math.min(x, innerWidth - popup.offsetWidth)) + "px";
+  popup.style.top =
+    Math.max(0, Math.min(y, innerHeight - popup.offsetHeight)) + "px";
 }
 function run(action) {
   popup.hidden = true;
@@ -109,7 +119,7 @@ function run(action) {
   if (action === "refresh") return refresh();
   if (action === "about")
     return modal(
-      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.6 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
+      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.7 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
     );
   if (action === "dock") return toggleDock();
   if (["build", "import"].includes(action)) {
@@ -131,7 +141,9 @@ document.addEventListener("pointerdown", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") popup.hidden = true;
-  const key = { f: "file", d: "device", i: "image", v: "view", h: "help" }[e.key.toLowerCase()];
+  const key = { f: "file", d: "device", i: "image", v: "view", h: "help" }[
+    e.key.toLowerCase()
+  ];
   if (e.altKey && key && !$("modal").open && !dock.contains(e.target)) {
     e.preventDefault();
     document.querySelector('[data-menu="' + key + '"]').click();
@@ -144,8 +156,12 @@ document.querySelectorAll("[data-menu]").forEach(
       showMenu(b.dataset.menu, r.left, r.bottom);
     }),
 );
-document.querySelectorAll("[data-do]").forEach((b) => (b.onclick = () => run(b.dataset.do)));
-document.querySelectorAll("nav button").forEach((b) => (b.onclick = () => gotoPage(b.dataset.page)));
+document
+  .querySelectorAll("[data-do]")
+  .forEach((b) => (b.onclick = () => run(b.dataset.do)));
+document
+  .querySelectorAll("nav button")
+  .forEach((b) => (b.onclick = () => gotoPage(b.dataset.page)));
 $("closeModal").onclick = () => $("modal").close();
 $("refresh").onclick = refresh;
 $("logout").onclick = logout;
@@ -153,7 +169,8 @@ $("modal").oncancel = (e) => {
   if ($("key")) e.preventDefault();
 };
 function fit() {
-  if (!active || active.outputOnly || dock.hidden || !active.screen.clientWidth) return;
+  if (!active || active.outputOnly || dock.hidden || !active.screen.clientWidth)
+    return;
   active.fit.fit();
 }
 new ResizeObserver(fit).observe($("screens"));
@@ -207,7 +224,9 @@ async function connect(s) {
     const { ticket } = await api("terminal", { device: s.id });
     if (!sessions.has(s)) return;
     const ws = (s.socket = new WebSocket(
-      (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws/terminal",
+      (location.protocol === "https:" ? "wss://" : "ws://") +
+        location.host +
+        "/ws/terminal",
       ["pxe", ticket],
     ));
     ws.binaryType = "arraybuffer";
@@ -273,8 +292,10 @@ function ssh(id, outputOnly = false) {
   s.term.onData((text) => {
     if (s.socket?.readyState !== 1) return;
     const bytes = new TextEncoder().encode(text);
-    if (bytes.length + s.socket.bufferedAmount > 524288) return alert("输入过大，请分段粘贴");
-    for (let i = 0; i < bytes.length; i += 16384) s.socket.send(bytes.subarray(i, i + 16384));
+    if (bytes.length + s.socket.bufferedAmount > 524288)
+      return alert("输入过大，请分段粘贴");
+    for (let i = 0; i < bytes.length; i += 16384)
+      s.socket.send(bytes.subarray(i, i + 16384));
   });
   s.term.attachCustomKeyEventHandler((e) => {
     if (e.ctrlKey && e.shiftKey && e.code === "KeyC") {
@@ -317,11 +338,13 @@ $("maximize").onclick = () => {
 const split = $("split");
 split.onpointerdown = (e) => split.setPointerCapture(e.pointerId);
 split.onpointermove = (e) => {
-  if (split.hasPointerCapture(e.pointerId)) dock.style.height = innerHeight - e.clientY - 24 + "px";
+  if (split.hasPointerCapture(e.pointerId))
+    dock.style.height = innerHeight - e.clientY - 24 + "px";
 };
 split.onkeydown = (e) => {
   if (["ArrowUp", "ArrowDown"].includes(e.key))
-    dock.style.height = dock.offsetHeight + (e.key === "ArrowUp" ? 24 : -24) + "px";
+    dock.style.height =
+      dock.offsetHeight + (e.key === "ArrowUp" ? 24 : -24) + "px";
 };
 window.addEventListener("pagehide", () => {
   for (const s of sessions) closeSession(s);
@@ -339,8 +362,12 @@ function elapsed(d) {
 function paintPresence() {
   if (!state.devices) return;
   const map = new Map(state.devices.map((d) => [d.id, d]));
-  for (const el of document.querySelectorAll("[data-health],[data-age],[data-offline]")) {
-    const d = map.get(el.dataset.health || el.dataset.age || el.dataset.offline);
+  for (const el of document.querySelectorAll(
+    "[data-health],[data-age],[data-offline]",
+  )) {
+    const d = map.get(
+      el.dataset.health || el.dataset.age || el.dataset.offline,
+    );
     if (!d) continue;
     if (el.dataset.health) el.innerHTML = status(health(d));
     else if (el.dataset.age) {
@@ -349,7 +376,8 @@ function paintPresence() {
     } else el.hidden = health(d) !== "离线";
   }
   const n = $("content").querySelector(".cards .card:nth-child(2) .metric");
-  if (n && page === "devices") n.textContent = state.devices.filter(online).length;
+  if (n && page === "devices")
+    n.textContent = state.devices.filter(online).length;
   updateStatus();
 }
 let checking = false;
@@ -360,7 +388,8 @@ async function checkPresence() {
     const rows = await api("presence");
     for (const d of state.devices || []) {
       const r = rows[d.id];
-      if (r && r.seen >= d.seen) Object.assign(d, r, { received: performance.now() });
+      if (r && r.seen >= d.seen)
+        Object.assign(d, r, { received: performance.now() });
     }
     paintPresence();
   } catch {
@@ -384,7 +413,8 @@ function watchJob(j, existing) {
   s.screen.querySelector(".output")?.remove();
   const panel = document.createElement("section");
   panel.className = "output";
-  panel.innerHTML = "<div><strong></strong><button>关闭输出</button></div><pre></pre>";
+  panel.innerHTML =
+    "<div><strong></strong><button>关闭输出</button></div><pre></pre>";
   const title = panel.querySelector("strong"),
     pre = panel.querySelector("pre");
   title.textContent = "任务 #" + j.id + " · 等待领取";
@@ -422,7 +452,9 @@ function watchJob(j, existing) {
         s.status = label;
         updateTabs();
       }
-      const lines = results.map((r) => "[步骤 " + (r.index + 1) + " · exit " + r.rc + "]\n" + r.output);
+      const lines = results.map(
+        (r) => "[步骤 " + (r.index + 1) + " · exit " + r.rc + "]\n" + r.output,
+      );
       if (row.status === "running")
         lines.push(
           "[步骤 " +

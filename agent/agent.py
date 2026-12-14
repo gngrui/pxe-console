@@ -55,7 +55,7 @@ def main():
     def scan():
         nonlocal inventory
         while True:
-            try: inventory={**collect(),"heartbeat_interval":3}
+            try: inventory={**collect(),"scan_id":str(time.time_ns()),"heartbeat_interval":3}
             except Exception: traceback.print_exc()
             time.sleep(300)
     def execute(job, dev):
