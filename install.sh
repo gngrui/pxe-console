@@ -12,7 +12,7 @@ apt-get install -y git xz-utils live-build debootstrap openssh-client python3 py
 bash "$SRC/setup-compiler.sh"
 install -d -m 700 /etc/pxe-console /var/lib/pxe-console
 install -d /opt/pxe-console /var/www/html/live /root/live/managed
-cp -a --no-preserve=ownership "$SRC"/{server.py,fleet_ops.py,derive.sh,terminal.py,compiler.py,kworker.py,kernel-live.sh,kernel.py,catalog.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} /opt/pxe-console/
+cp -a --no-preserve=ownership "$SRC"/{server.py,bmc.py,fleet_ops.py,derive.sh,terminal.py,compiler.py,kworker.py,kernel-live.sh,kernel.py,catalog.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} /opt/pxe-console/
 bash "$SRC/install-vendor-packages.sh" "$SRC" /opt/pxe-console
 chmod +x /opt/pxe-console/build-image.sh
 chmod 755 /opt/pxe-console
@@ -27,6 +27,7 @@ import json,secrets,sys
 with open('/etc/pxe-console/agent.json','w') as f: json.dump({'url':'http://'+sys.argv[1]+':8088','token':secrets.token_urlsafe(32)},f)
 PY
 fi
+bash "$SRC/setup-redfish.sh"
 test -f /etc/pxe-console/ssh_key || ssh-keygen -q -t ed25519 -N '' -f /etc/pxe-console/ssh_key
 cat > /etc/pxe-console/settings <<'SET'
 BUILD_ROOT=/root/live/managed

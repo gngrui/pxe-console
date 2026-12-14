@@ -5,7 +5,7 @@ import os
 import sys
 import threading
 import time
-import urllib.request
+import urllib.request, urllib.parse, ssl
 
 def main():
     job, device, key, index = sys.argv[1:]
@@ -13,6 +13,10 @@ def main():
     def publish():
         with open('/etc/pxe-agent.json') as file:
             cfg = json.load(file)
+        ctx=None
+        if os.path.isfile('/etc/pxe-fleet.crt'):
+            cfg['url']='https://'+urllib.parse.urlsplit(cfg['url']).hostname+':8443'
+            ctx=ssl.create_default_context(cafile='/etc/pxe-fleet.crt')
         last = ''
         while True:
             time.sleep(.4)
@@ -24,7 +28,7 @@ def main():
                 req = urllib.request.Request(cfg['url'].rstrip('/')+'/agent/preview',
                     json.dumps(payload).encode(), {'Content-Type':'application/json',
                     'Authorization':'Bearer '+cfg['token']})
-                with urllib.request.urlopen(req, timeout=2) as response:
+                with urllib.request.urlopen(req, timeout=2,context=ctx) as response:
                     response.read()
                 last = snapshot
             except OSError:

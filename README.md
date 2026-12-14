@@ -1,23 +1,59 @@
-# PXE Fleet 管理控制台 0.9
+# PXE Fleet 管理控制台 0.10.0
 
-## 从 v0.8 升级
+## 从 v0.9.x 升级
 
 先提交编辑内容，等待构建及远程任务结束。服务重启会断开现有网页 SSH 会话。Windows PowerShell 执行
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.9.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.10.0.zip" geng@192.168.254.10:/home/geng/
 ssh geng@192.168.254.10
 ```
 
 PXE 虚拟机执行
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.9.zip -d /home/geng/PXE-Fleet-v0.9 &&
-sudo bash /home/geng/PXE-Fleet-v0.9/pxe-console/upgrade.sh &&
+unzip -o /home/geng/PXE-Fleet-v0.10.0.zip -d /home/geng/PXE-Fleet-v0.10.0 &&
+sudo bash /home/geng/PXE-Fleet-v0.10.0/pxe-console/upgrade.sh &&
 sudo systemctl is-active pxe-console
 ```
 
 升级后 Ctrl+F5。升级会备份程序及数据库，手工改动请先另存。Git bundle 不包含厂商 DEB。
+
+## v0.10.0 实机验收
+
+### 管理服务器
+
+升级前确认 8443/TCP 未被占用，新 Agent 必须能从 PXE 业务网连接该端口。升级时若缺少 openssl 或 python3-cryptography 将通过 APT 安装。原有 8088 兼容旧 Agent 和 iPXE，新客户端、网页和管理操作请走 HTTPS。无须给虚拟机加网卡。首次部署使用 install.sh 和服务器 IPv4 地址。
+
+在 PXE 虚拟机的可信终端核对证书指纹和两种令牌，切勿对外发送。
+
+```bash
+sudo openssl x509 -in /etc/pxe-console/fleet.crt -noout -fingerprint -sha256
+sudo cat /etc/pxe-console/admin.token
+sudo cat /etc/pxe-console/bmc.token
+sudo curl --cacert /etc/pxe-console/fleet.crt -fsS https://192.168.254.10:8443/ -o /dev/null
+```
+
+访问 https://192.168.254.10:8443/，核对自签证书后用 admin.token 登录。管理端证书和 BMC 证书分别核对。证书绑定安装时的 IP，Live 内置管理端公开证书。需确保两端时钟正确。保管好 /etc/pxe-console 中的证书、私钥、令牌及 vault.key。丢失 vault.key 后密文无法解密，更换 fleet.crt 后需要重新构建 Live 镜像。
+
+### 第一阶段，免凭据测试
+
+1. 创建完整构建，勾选冻结基础镜像，建议 v0.10-base，选择 Debian 默认内核和适配架构的工具。旧基础镜像派生仍使用旧 Agent。发布后只指定测试设备启动。
+2. 在设备管理打开硬件详情，等待首次扫描完成，刷新详情并进入 Redfish。检查 IPMI、StorCLI 等原有信息是否完整。即使没有 Host Interface，仍可导出脱敏诊断。
+3. 对照测试机的 ip -br addr、ip route、sudo dmidecode -t 42、systemctl status bmc-network pxe-agent。确认 PXE 业务默认路由未变。服务器必须启用内部 USB NIC，支持 SMBIOS Type 42 的 USB v1/v2 描述及明确的 IPv4 服务地址。本版支持静态 IPv4 和主机 DHCP，无 IPv6、VLAN、PCI 主机接口、外部网段扫描或猜测地址。未匹配时不添加 Redfish 专用配置，保留原系统通用 DHCP 行为。若机型不发布标准描述，记录品牌、完整型号和 BMC 固件版本，供后续适配。
+
+### 第二阶段，只读授权
+
+仅在可信隔离的实验网络、可信 PXE 镜像和受控的客户端上启用。现有 HTTP 启动链和 Live 实验默认口令仍保留，客户端 root、能运行管理脚本的人都有机会接触临时凭据。请先限制 SSH 访问与管理权限，更换默认密码。只用专门的最低权限只读 BMC 测试账户，不要使用生产账号。管理端使用 Fernet 加密保管账号密码，新 Agent 通过 HTTPS 验证管理端，并用本次实例生成的随机密钥证明已配对。此机制不能证明机器硬件或启动镜像的真实性。
+
+1. 从可信来源核对 BMC 证书 SHA-256 与详情中的指纹。不确定时不授权。进入「凭据与授权」，输入 bmc.token，选择全局默认或仅此设备，填写用户名、密码并保存。单机覆盖优先。可删除单机记录以恢复默认。修改对应凭据会撤销相关授权。
+2. 在客户端本机控制台运行 sudo cat /run/pxe-pair，输入本次配对码并确认指纹。每台机器均需配对，最长 8 小时，重启 Agent 后需重新配对。点返回详情、重新扫描，结束后刷新。撤销后不再发放凭据，已启动的扫描可能继续到本轮结束。
+3. 支持标准 Redfish SessionService 会话。仅创建和退出自身会话，硬件资源仅 GET。认证返回 400、401、403、429 会暂停，修正后重新配对。扫描每轮最多 180 个资源，约 65 秒请求预算，单响应最多 1 MiB。遇到部分失败或厂商缺字段时请查看诊断。BIOS 属性过滤敏感名称；存储与 StorCLI 仅按唯一匹配的序列号关联。没有专用 OEM 参数解析器。
+4. 点击「导出脱敏诊断」得到 redfish-diagnostic.json，保留接口类型、USB VID/PID、状态、资源/字段结构及部分 OEM 键名，排除字段值、IP、MAC、序列号、指纹和凭据。分享前请检查文件。完整硬件导出、原始 ZIP 和截图可能包含资产信息、日志、BIOS 配置等，勿直接公开。
+
+### 测试与回退
+
+test_v10.py 使用临时目录、本地 HTTPS 模拟 BMC、模拟设备和真实浏览器（设置 CHROMIUM 时）。尚需验证实际 USB 枚举、BMC 固件差异和网络启动。需要回退时先撤销授权，把设备或架构路由切回旧镜像。升级脚本生成程序与数据库备份，恢复数据库会丢失之后的数据。
 
 ## v0.9 硬件采集与验收
 

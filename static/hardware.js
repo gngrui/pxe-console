@@ -5,7 +5,7 @@ function scanLabel(d, i) {
       { running: "扫描中", failed: "扫描失败", pending: "等待响应" }[
         d.scan_state
       ] ||
-      (i.agent_version !== "0.9"
+      (!["0.9", "0.10.0"].includes(i.agent_version)
         ? "旧 Agent"
         : i.issues?.length
           ? "部分缺失"
@@ -486,6 +486,7 @@ function extraGroups(i) {
     ["项目", "说明"],
     issue.length ? issue : [["扫描", "未记录到采集错误"]],
   );
+  rfGroups(i.redfish, r, add);
   return out;
 }
 function reportRows(ds) {
@@ -681,4 +682,221 @@ function report(ds) {
     );
     $("modal").close();
   });
+}
+const rfState = {
+  no_descriptor: "未发现 Type 42 USB Redfish 描述",
+  no_usb: "未匹配到 USB 网卡",
+  ambiguous: "多个候选，未配置",
+  unsupported: "地址、VLAN 或接口模式不支持",
+  unconfigured: "未生成内部网卡配置",
+  bad_root: "服务入口异常",
+  pair: "已发现服务，请核对指纹并配对",
+  blocked: "认证失败，已暂停",
+  login_error: "会话创建失败",
+  partial: "部分资源缺失或超时",
+  ok: "采集完成",
+  error: "连接或解析错误",
+};
+function rfGroups(f, r, add) {
+  if (!f) return;
+  add(
+    "Redfish 诊断",
+    ["项目", "值"],
+    [
+      ["状态", rfState[f.state] || "未知"],
+      ["USB 描述数", f.type42],
+      ["USB 网卡 VID:PID", f.usb?.join(", ")],
+      ["接口", f.name],
+      ["地址配置", { 1: "静态", 2: "DHCP" }[f.mode]],
+      ["服务地址", f.service && f.service + ":" + f.port],
+      ["BMC SHA-256", f.pin],
+      ["HTTP", f.http],
+      ["异常", f.error],
+      ["资源问题", f.errors?.map((x) => x.join(" ")).join(", ")],
+    ],
+  );
+  add("Redfish BIOS", ["属性", "当前值"], Object.entries(f.bios || {}));
+  const rows = arr(f.items);
+  add(
+    "Redfish 硬盘",
+    ["盘位", "型号", "SN", "固件", "健康", "StorCLI 控制器 / 槽位"],
+    rows
+      .filter((x) => x.group === "Drives")
+      .map((x) => {
+        const matches = r.pd.filter((p) => p[5] && p[5] === x.SerialNumber);
+        return [
+          x.ServiceLabel,
+          x.Model,
+          x.SerialNumber,
+          x.FirmwareVersion || x.Version,
+          x.Health,
+          matches.length === 1 &&
+          rows.filter(
+            (y) => y.group === "Drives" && y.SerialNumber === x.SerialNumber,
+          ).length === 1
+            ? matches[0][0] + " / " + matches[0][1]
+            : "未匹配",
+        ];
+      }),
+  );
+  for (const [name, types] of [
+    ["固件", ["FirmwareInventory", "Managers"]],
+    [
+      "电源与散热",
+      [
+        "PowerSupplies",
+        "PowerControl",
+        "Fans",
+        "Temperatures",
+        "Sensors",
+        "Power",
+        "Thermal",
+      ],
+    ],
+    ["事件", ["Entries"]],
+    ["硬件", null],
+  ]) {
+    const list = rows.filter((x) =>
+      types
+        ? types.includes(x.group)
+        : ![
+            "FirmwareInventory",
+            "Managers",
+            "PowerSupplies",
+            "PowerControl",
+            "Fans",
+            "Temperatures",
+            "Sensors",
+            "Power",
+            "Thermal",
+            "Entries",
+          ].includes(x.group),
+    );
+    if (list.length)
+      add(
+        "Redfish " + name,
+        ["类型", "名称", "详情"],
+        list.map(({ group, Name, ...fields }) => [
+          group,
+          Name,
+          Object.entries(fields)
+            .map(([k, v]) => k + "=" + v)
+            .join(" · "),
+        ]),
+      );
+  }
+}
+function rfPanel(d, i) {
+  const f = i.redfish;
+  if (!f) return "<p>需使用 v0.10.0 完整构建的镜像并等待首次扫描。</p>";
+  const secure = location.protocol === "https:";
+  return (
+    '<div class="topo9"><b>' +
+    esc(rfState[f.state] || "未知") +
+    '</b>　<button id="rfSample">导出脱敏诊断</button> ' +
+    (secure
+      ? '<button id="rfSetup">凭据与授权</button>'
+      : "请从 HTTPS 8443 管理凭据") +
+    "</div>"
+  );
+}
+function rfBind(d, i) {
+  const f = i.redfish;
+  if (!f) return;
+  $("rfSample").onclick = () => {
+    const sample = {
+      version: i.agent_version,
+      outcome: rfState[f.state] || "未知",
+      usb: f.usb?.filter((x) => /^[a-f0-9]{4}:[a-f0-9]{4}$/.test(x)),
+      type42: Number(f.type42),
+      mode: Number(f.mode),
+      http: Number(f.http),
+      schema: {},
+      oem: Object.fromEntries(
+        Object.entries(f.oem || {})
+          .filter(([k]) => /^[A-Za-z]+[.][A-Za-z_]+$/.test(k))
+          .map(([k, v]) => [
+            k,
+            arr(v).filter((name) => /^[A-Za-z_]{2,60}$/.test(name)),
+          ]),
+      ),
+      errorType: /^[A-Za-z]+$/.test(f.error || "") ? f.error : null,
+      resources: [
+        ...new Set(arr(f.types).filter((x) => /^[A-Za-z]+$/.test(x))),
+      ],
+      issues: f.errors?.map(([k, v]) => [
+        /^[A-Za-z]+$/.test(k) ? k : "other",
+        Number(v),
+      ]),
+    };
+    for (const item of arr(f.items)) {
+      const group = item.group;
+      if (/^[A-Za-z]+$/.test(group) && !Object.hasOwn(Object.prototype, group))
+        sample.schema[group] = [
+          ...new Set([
+            ...(sample.schema[group] || []),
+            ...Object.keys(item).filter((k) => /^[A-Za-z]+$/.test(k)),
+          ]),
+        ];
+    }
+    sample.biosCount = Object.keys(f.bios || {}).length;
+    downloadFile(
+      "redfish-diagnostic.json",
+      JSON.stringify(sample, null, 2),
+      "application/json",
+    );
+  };
+  if ($("rfSetup"))
+    $("rfSetup").onclick = () => {
+      modal(
+        "<h2>Redfish · " +
+          esc(d.ip) +
+          '</h2><label>BMC 管理令牌<input type="password" autocomplete="off" id="rfKey"></label><button data-rf="status">查询状态</button><p id="rfStatus">单机凭据优先。修改凭据后需重新配对。仅限隔离测试网和专用只读账号，授权期间客户端 root 可接触凭据。</p><select id="rfScope"><option value="local">仅此设备</option><option value="default">全局默认</option></select><label>只读用户<input id="rfUser" autocomplete="off"></label><label>密码<input type="password" autocomplete="new-password" id="rfPass"></label><button data-rf="save">保存凭据</button> <button data-rf="delete">删除凭据</button><p>请独立核对 BMC 证书 SHA-256</p><code style="overflow-wrap:anywhere">' +
+          esc(f.pin || "尚未发现") +
+          '</code><label>客户端配对码 · sudo cat /run/pxe-pair<input id="rfCode" maxlength="16"></label><button data-rf="approve">确认指纹并授权 8 小时</button> <button data-rf="revoke">撤销授权</button> <button id="rfBack">返回详情</button>',
+      );
+      $("rfBack").onclick = () => detail(d, "rf");
+      document.querySelectorAll("[data-rf]").forEach(
+        (b) =>
+          (b.onclick = safe(async () => {
+            const op = b.dataset.rf,
+              scope = $("rfScope").value;
+            if (
+              ["save", "delete"].includes(op) &&
+              !confirm(
+                "确认" +
+                  b.textContent +
+                  "？" +
+                  (scope === "default"
+                    ? "所有使用默认凭据的设备需重新授权。"
+                    : "本机需重新授权。"),
+              )
+            )
+              return;
+            const result = await api("bmc", {
+              device: d.id,
+              op,
+              scope,
+              key: $("rfKey").value,
+              pin: f.pin,
+              code: $("rfCode").value,
+              ...(op === "save"
+                ? { user: $("rfUser").value, password: $("rfPass").value }
+                : {}),
+            });
+            $("rfPass").value = "";
+            $("rfStatus").textContent =
+              "全局 " +
+              (result.default ? "已设置" : "未设置") +
+              " · 单机 " +
+              (result.local ? "已设置" : "未设置") +
+              " · " +
+              (result.blocked
+                ? "认证暂停"
+                : result.authorized
+                  ? "已授权，请返回详情重新扫描"
+                  : "未授权");
+          })),
+      );
+    };
 }

@@ -1,0 +1,11 @@
+[Unit]
+Description=Discover Redfish USB before networkd
+DefaultDependencies=no
+After=local-fs.target systemd-udev-trigger.service
+Before=systemd-networkd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/sbin/redfish.py
+TimeoutStartSec=8
+[Install]
+WantedBy=systemd-networkd.service

@@ -17,6 +17,7 @@ with sqlite3.connect('/var/lib/pxe-console/db.sqlite') as c:
         raise SystemExit('Wait for all builds and running jobs to finish before upgrading.')
 PY
 bash "$SRC/setup-compiler.sh"
+bash "$SRC/setup-redfish.sh"
 BACKUP=/root/pxe-console-backup-$(date +%Y%m%d-%H%M%S)
 mkdir -m 700 "$BACKUP"
 systemctl stop pxe-console
@@ -34,7 +35,7 @@ restore_program() {
     echo "Upgrade failed. Previous program restored from $BACKUP" >&2
 }
 trap restore_program EXIT
-cp -a --no-preserve=ownership "$SRC"/{server.py,fleet_ops.py,derive.sh,terminal.py,compiler.py,kworker.py,kernel-live.sh,kernel.py,catalog.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} "$DEST/"
+cp -a --no-preserve=ownership "$SRC"/{server.py,bmc.py,fleet_ops.py,derive.sh,terminal.py,compiler.py,kworker.py,kernel-live.sh,kernel.py,catalog.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} "$DEST/"
 bash "$SRC/install-vendor-packages.sh" "$SRC" "$DEST"
 chmod +x "$DEST/build-image.sh"
 chmod 755 /opt/pxe-console

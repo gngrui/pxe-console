@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import bmc, ssl
 import fleet_ops as ops
 import compiler
 import terminal as bridge
@@ -55,6 +56,9 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS images(id INTEGER PRIMARY KEY,arch TEXT,version TEXT,status TEXT,packages TEXT,created REAL,UNIQUE(arch,version));
     CREATE TABLE IF NOT EXISTS routes(arch TEXT PRIMARY KEY,version TEXT);
     CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY,ip TEXT,serial TEXT,seen REAL,inventory TEXT);
+    CREATE TABLE IF NOT EXISTS bmc_identity(device TEXT PRIMARY KEY,proof TEXT);
+    CREATE TABLE IF NOT EXISTS bmc_profiles(device TEXT PRIMARY KEY,data BLOB);
+    CREATE TABLE IF NOT EXISTS bmc_grants(device TEXT PRIMARY KEY,boot TEXT,proof TEXT,pin TEXT,expires REAL,blocked INTEGER);
     CREATE TABLE IF NOT EXISTS scans(device TEXT PRIMARY KEY,ticket TEXT,state TEXT,updated REAL);
     CREATE TABLE IF NOT EXISTS scripts(id INTEGER PRIMARY KEY,name TEXT,body TEXT,timeout INTEGER);
     CREATE TABLE IF NOT EXISTS workflows(id INTEGER PRIMARY KEY,name TEXT,steps TEXT);
@@ -437,6 +441,15 @@ class Handler(BaseHTTPRequestHandler):
                 if n > 16 * 1024 * 1024:
                     return self.send({"error": "请求过大"}, 413)
                 b = json.loads(self.rfile.read(n) or b"{}")
+            if post and path in ("/api/bmc", "/agent/bmc"):
+                if not isinstance(self.connection, ssl.SSLSocket):
+                    return self.send({"error": "请使用 HTTPS 8443"}, 403)
+                with db() as c:
+                    c.execute("BEGIN IMMEDIATE")
+                    response = bmc.manage(
+                        c, CONF, b, path == "/agent/bmc", self.client_address[0]
+                    )
+                return self.send(response)
             if path == "/api/hardware" and post:
                 ids = b.get("ids")
                 if (
@@ -460,12 +473,12 @@ class Handler(BaseHTTPRequestHandler):
                         row = dict(r)
                         row.update(presence(r))
                         if op == "scan":
-                            if (
-                                row["status"] != "在线"
-                                or json.loads(r["inventory"]).get("agent_version")
-                                != "0.9"
-                            ):
-                                raise ValueError(row["ip"] + " 需要在线的 v0.9 Agent")
+                            if row["status"] != "在线" or json.loads(
+                                r["inventory"]
+                            ).get("agent_version") not in ("0.9", "0.10.0"):
+                                raise ValueError(
+                                    row["ip"] + " 需要在线的 v0.9 或更新 Agent"
+                                )
                             if row["scan_state"] not in ("running", "pending"):
                                 c.execute(
                                     "INSERT OR REPLACE INTO scans VALUES(?,?,?,?)",
@@ -823,6 +836,13 @@ class Handler(BaseHTTPRequestHandler):
                                     "请先从以下功能移除此脚本：" + "、".join(refs)
                                 )
                     if table == "devices":
+                        c.execute(
+                            "DELETE FROM bmc_identity WHERE device=?", (row["id"],)
+                        )
+                        c.execute("DELETE FROM bmc_grants WHERE device=?", (row["id"],))
+                        c.execute(
+                            "DELETE FROM bmc_profiles WHERE device=?", (row["id"],)
+                        )
                         c.execute("DELETE FROM scans WHERE device=?", (row["id"],))
                     c.execute(f"DELETE FROM {table} WHERE id=?", (row["id"],))
                 return self.send({"ok": True})
@@ -970,6 +990,16 @@ class Handler(BaseHTTPRequestHandler):
                             "UPDATE devices SET seen=? WHERE id=?", (time.time(), d)
                         )
                     else:
+                        proof = inv.pop("proof", "")
+                        c.execute(
+                            "insert or replace into bmc_identity values(?,?)",
+                            (
+                                d,
+                                proof
+                                if isinstance(self.connection, ssl.SSLSocket)
+                                else "",
+                            ),
+                        )
                         inv.pop("scan_received", None)
                         if "disks" in inv and "network" in inv:
                             previous = json.loads(old[0]) if old else {}
@@ -1013,7 +1043,7 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT ticket FROM scans WHERE device=?", (d,)
                     ).fetchone()
                     ticket = oldscan[0] if oldscan else ""
-                    if inv.get("agent_version") == "0.9":
+                    if inv.get("agent_version") in ("0.9", "0.10.0"):
                         if ticket == b.get("scan_ack"):
                             ticket = ""
                         state = b.get("scan_state")
@@ -1081,6 +1111,10 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     if not DEMO:
+        if (CONF / "fleet.crt").exists():
+            bmc.start(
+                ThreadingHTTPServer, Handler, os.getenv("PXE_BIND", "127.0.0.1"), CONF
+            )
         threading.Thread(target=loop, daemon=True).start()
     ThreadingHTTPServer(
         (os.getenv("PXE_BIND", "127.0.0.1"), int(os.getenv("PXE_PORT", "8088"))),

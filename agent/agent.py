@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import ssl, hashlib, secrets, urllib.parse
 import json, os, subprocess, socket, time, urllib.request, traceback, re, tempfile, threading
 from pathlib import Path
 
@@ -44,7 +45,7 @@ def extended():
         return p.resolve().name if p.is_symlink() else ""
 
     data = {
-        "agent_version": "0.9",
+        "agent_version": "0.10.0",
         "release": os.uname().release,
         "pci_devices": [],
         "modules": [],
@@ -262,15 +263,36 @@ def post(path, data):
         json.dumps(data, ensure_ascii=False).encode(),
         {"Content-Type": "application/json", "Authorization": "Bearer " + CFG["token"]},
     )
-    with urllib.request.urlopen(req, timeout=5) as r:
+    with TRANSPORT.open(req, timeout=6) as r:
         return json.load(r)
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
 def main():
+    import redfish
+
+    global TRANSPORT
+    context = ssl.create_default_context(cafile="/etc/pxe-fleet.crt")
+    TRANSPORT = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        NoRedirect(),
+        urllib.request.HTTPSHandler(context=context),
+    )
     CFG.update(json.loads(Path("/etc/pxe-agent.json").read_text()))
     dmi = "/sys/class/dmi/id/"
+    CFG["url"] = "https://" + urllib.parse.urlsplit(CFG["url"]).hostname + ":8443"
+    secret = secrets.token_hex(32)
+    proof = hashlib.sha256(secret.encode()).hexdigest()
+    code = Path("/run/pxe-pair")
+    code.write_text(proof[:16] + "\n")
+    code.chmod(0o600)
     inventory = {
-        "agent_version": "0.9",
+        "proof": proof,
+        "agent_version": "0.10.0",
         "serial": read(dmi + "product_serial"),
         "uuid": read(dmi + "product_uuid"),
         "boot_id": read("/proc/sys/kernel/random/boot_id"),
@@ -287,6 +309,13 @@ def main():
     requested = ""
     scan_state = "running"
 
+    def credentials(pin, failed):
+        if not device:
+            return {}
+        return post(
+            "/agent/bmc", dict(device=device, pin=pin, secret=secret, failed=failed)
+        )
+
     def scan():
         nonlocal inventory, scan_state
         while True:
@@ -294,7 +323,9 @@ def main():
             scan_state = "running"
             start = time.monotonic()
             try:
-                result = bounded(collect())
+                result = collect()
+                result.update(proof=proof, redfish=redfish.scan(credentials))
+                result = bounded(result)
                 inventory = {
                     **result,
                     "scan_seconds": round(time.monotonic() - start, 1),

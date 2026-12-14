@@ -101,6 +101,9 @@ Type=ether
 DHCP=ipv4
 NET
 cp "$BASE/agent/agent.py" config/includes.chroot/usr/local/sbin/pxe-agent
+cp "$BASE/agent/redfish.py" config/includes.chroot/usr/local/sbin/
+cp "$BASE/agent/bmc-network.service" config/includes.chroot/etc/systemd/system/
+cp /etc/pxe-console/fleet.crt config/includes.chroot/etc/pxe-fleet.crt
 cp "$BASE/agent/pxe-agent.service" config/includes.chroot/etc/systemd/system/
 cp /etc/pxe-console/agent.json config/includes.chroot/etc/pxe-agent.json
 chmod 600 config/includes.chroot/etc/pxe-agent.json
@@ -138,7 +141,7 @@ fi
 command -v python3
 
 if [ -x /usr/sbin/sshd ]; then systemctl enable ssh; fi
-systemctl enable systemd-networkd pxe-agent
+systemctl enable systemd-networkd bmc-network.service pxe-agent
 # Generate distinct host keys at each live boot.
 rm -f /etc/ssh/ssh_host_*
 mkdir -p /etc/systemd/system/ssh.service.d
@@ -194,6 +197,11 @@ if grep -Eq '^storcli(64)?$' local-packages.txt; then grep -Eq '/usr/local/bin/(
 if grep -qx storcli2 local-packages.txt; then grep -q '/usr/local/bin/storcli2$' image-files.txt; fi
 grep -q '/usr/bin/python3$' image-files.txt
 grep -q '/usr/local/sbin/pxe-agent$' image-files.txt
+if [[ -z "$PARENT" ]]; then
+    grep -q '/usr/local/sbin/redfish.py$' image-files.txt
+    grep -q '/etc/pxe-fleet.crt$' image-files.txt
+    grep -q '/systemd-networkd.service.wants/bmc-network.service$' image-files.txt
+fi
 (cd "$STAGE"; sha256sum vmlinuz initrd.img filesystem.squashfs > SHA256SUMS)
 chmod -R a+rX "$STAGE"
 mv -T "$STAGE" "$DEST"

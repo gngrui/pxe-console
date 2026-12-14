@@ -1035,7 +1035,7 @@ function displayHardware(d, active = "overview") {
       ) +
       metric("内存条（已识别）", mem.rows.length || "—") +
       metric("网卡（已识别）", nic.rows.length || "—") +
-      '</div><div class="hw-tabs" role="tablist"><button data-hwtab="overview" class="active">概览</button><button data-hwtab="disk">磁盘</button><button data-hwtab="memory">内存</button><button data-hwtab="net">网卡</button><button data-hwtab="firmware">BIOS / BMC</button><button data-hwtab="raid">RAID</button><button data-hwtab="pci">PCIe / 驱动</button><button data-hwtab="fw">固件汇总</button><button data-hwtab="diag">采集诊断</button><button data-hwtab="raw">原始数据</button></div><div id="hwBody"></div>',
+      '</div><div class="hw-tabs" role="tablist"><button data-hwtab="overview" class="active">概览</button><button data-hwtab="disk">磁盘</button><button data-hwtab="memory">内存</button><button data-hwtab="net">网卡</button><button data-hwtab="firmware">BIOS / BMC</button><button data-hwtab="raid">RAID</button><button data-hwtab="pci">PCIe / 驱动</button><button data-hwtab="fw">固件汇总</button><button data-hwtab="rf">Redfish</button><button data-hwtab="diag">采集诊断</button><button data-hwtab="raw">原始数据</button></div><div id="hwBody"></div>',
     true,
   );
   const section = (g) =>
@@ -1100,6 +1100,13 @@ function displayHardware(d, active = "overview") {
               .filter((g) => names[t]?.includes(g.name))
               .map(section)
               .join("");
+    if (t === "rf")
+      html =
+        rfPanel(d, i) +
+        groups
+          .filter((g) => g.name.startsWith("Redfish "))
+          .map(section)
+          .join("");
     if (t === "raid") html = topology(i) + html;
     if (t === "disk")
       html +=
@@ -1108,6 +1115,7 @@ function displayHardware(d, active = "overview") {
       html +=
         '<p class="hw-muted">完整厂商输出保留在原始数据和 JSON 导出中。</p>';
     $("hwBody").innerHTML = html;
+    if (t === "rf") rfBind(d, i);
     document.querySelectorAll("[data-hwtab]").forEach((b) => {
       b.classList.toggle("active", b.dataset.hwtab === t);
       b.setAttribute("aria-selected", String(b.dataset.hwtab === t));
@@ -1126,6 +1134,7 @@ function displayHardware(d, active = "overview") {
     $("scanStamp").textContent = "  已请求扫描，完成后刷新详情";
   });
   $("rescanOne").disabled =
-    i.agent_version !== "0.9" || ["pending", "running"].includes(d.scan_state);
+    !["0.9", "0.10.0"].includes(i.agent_version) ||
+    ["pending", "running"].includes(d.scan_state);
   show(active);
 }
