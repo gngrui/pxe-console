@@ -5,6 +5,7 @@ SRC=$(cd "$(dirname "$0")";pwd)
 DEST=/opt/pxe-console
 test -f "$DEST/server.py"
 test -f /etc/pxe-console/agent.json
+if ! command -v git >/dev/null; then apt-get update; apt-get install -y git; fi
 if ! /usr/bin/python3 -c "import websockets.server" 2>/dev/null; then apt-get update; apt-get install -y python3-websockets; fi
 /usr/bin/python3 -c "import sys; sys.path.insert(0,sys.argv[1]); import terminal" "$SRC"
 # Never interrupt live-build or an executing workflow.
@@ -31,7 +32,7 @@ restore_program() {
     echo "Upgrade failed. Previous program restored from $BACKUP" >&2
 }
 trap restore_program EXIT
-cp -a "$SRC"/{server.py,terminal.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} "$DEST/"
+cp -a "$SRC"/{server.py,terminal.py,kernel.py,catalog.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} "$DEST/"
 bash "$SRC/install-vendor-packages.sh" "$SRC" "$DEST"
 chmod +x "$DEST/build-image.sh"
 systemctl start pxe-console

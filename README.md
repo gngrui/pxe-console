@@ -1,6 +1,47 @@
-# PXE Fleet 管理控制台 0.4.1
+# PXE Fleet 管理控制台 0.5
 
 面向隔离的硬件实验网。Python 3 + python3-websockets + SQLite + 原生 HTML/CSS/JS；管理端需要 root（运行 live-build），无 Node/npm 或 Python pip 运行依赖。现有 DHCP/TFTP/Nginx 不需重建。
+
+## v0.5 · 内核管理与软件包管理
+
+升级前先确认使用标准安装目录，退出正在执行的 SSH 任务，等待所有镜像构建完成。如果手工修改了 build-image.sh 等程序文件，另外保存这些变动。解压至独立目录，执行以下操作。
+
+```bash
+cd ~/PXE-Fleet-v0.5/pxe-console
+sudo bash upgrade.sh
+sudo systemctl is-active pxe-console
+```
+
+升级脚本缺少 Git 或 python3-websockets 时会调用 APT。现有数据库、令牌、静态引导和已发布镜像保持原样。浏览器按 Ctrl+F5。现有客户端无需更新。本版本仍使用 Debian 默认内核，不编译或分发编辑后的内核。
+
+### 选择源码基线
+
+先在目标 Live 的 SSH 终端查看实际运行版本。在 PXE 虚拟机上执行这些查询只会显示虚拟机内核。
+
+```bash
+uname -r
+dpkg-query -W -f='${Package} ${Version} ${source:Package} ${source:Version}\n' "linux-image-$(uname -r)"
+```
+
+在 PXE 虚拟机执行 `sudo apt-get update`。打开「内核管理」→「查询可用版本」，核对 Debian 候选版本后选择「下载并创建基线」。该操作只下载源码 DEB，提取源码，不会安装或切换虚拟机内核。候选版本来自虚拟机的 APT 索引，同一 6.12 系列的补丁版本仍可能不同。签名内核可能显示签名包装包，核对实际编译源版本后再选择。
+
+离线时可先将可信 Debian 的 linux-source-*.tar.xz 放在 /usr/src，文件名应与解压后顶层目录同名（不含 .tar.xz）。例如安装 linux-source-6.12 后选择该归档并导入。工作区只允许首次初始化，导入前建议至少预留 4 GiB，不含 Live 构建用量。Git 工作区在 /var/lib/pxe-console/kernel。Git 基线标签为 baseline，基线提交记录归档的 SHA256。需要换基线时，先停管理服务，在别处完整备份并移走工作区，再启动服务。不要在后台导入或编辑期间操作仓库。
+
+- 文件搜索可输入 sd.c，代码搜索可输入 sd_probe。最多列出 100 个匹配。支持树形目录浏览、行号、查找、跳行、Ctrl+S 保存。只编辑已有普通 UTF-8 文本文件，单文件至多 2 MiB。跳过符号链接和 Git 内部目录。
+- 保存时创建 Git 提交。切换应用内部页面保留编辑器，刷新网页或退出前务必保存。多人操作发生冲突时，先复制自己的内容再打开最新文件。
+- 「仅改动」以原始基线为准。「查看差异」比较所选历史与当前已保存版本，最多显示 2 MiB。下拉框提供原始基线及最近 100 个提交中的历史版本。「恢复文件」和「恢复全部」会将恢复结果记录为新提交，旧提交仍可追溯。
+- 编辑器 JavaScript 已本地打包，不依赖 CDN。重建时进入 editor 运行 npm ci 和 npm run build，第三方许可在 static/LICENSE-editor。
+
+### 按架构维护构建清单
+
+1. 在「软件包管理」选择 amd64 或 arm64。添加 APT 包名，例如 fio htop sysstat。仅保存名称，最终可用性和依赖由构建时的目标源决定。
+2. 上传可信本地 DEB（每个不超过 64 MiB），解析包名、版本、架构和依赖。安装脚本有 root 权限。标为 all 的包也按当前目标单独保存；StorCLI 另核对 ELF 架构。更新自传包时先删除旧条目，再上传新版本。预置厂商包受保护。
+3. 勾选默认安装。管理 Agent 和常用硬件工具依赖项锁定，新增包初始可选。在「镜像管理 → 构建版本」可单独调整当次选择。不要同时选择同名 APT 和本地包。取消默认安装并不阻止其作为其他包的依赖被安装。
+4. 构建前固定本次的 APT 名单和本地 DEB 副本，完成后核对最终 SquashFS。新 packages.json 的 local_inputs 包含本地包版本及输入哈希。旧镜像清单保持原格式。
+5. 默认策略在 /var/lib/pxe-console/catalog.json，上传文件在 /var/lib/pxe-console/uploads。请在备份时包含这些路径及 kernel 仓库。回退程序不会自动删除这些数据。Git Bundle 不含厂商包和运行时数据，若仅克隆 Git，请使用相同版本 ZIP 的 packages/。
+
+开发验证可运行 python3 test_v05.py。设置 CHROMIUM 为 Chromium 的绝对路径并安装 Playwright 可附加浏览器测试。测试用小型源码树，模拟 APT 联网操作，真实执行 DEB 解包与 Git 操作。实际发行镜像构建需要独立验证。
+
 
 ## v0.4.1 · 任务输出和设备清理
 
@@ -13,7 +54,7 @@
 
 ## 升级指南
 
-适用于 v0.3.2 和 v0.4 标准安装。解压到独立目录，在解压出的 pxe-console 目录运行 `sudo bash upgrade.sh`。提前结束终端并等待编译、任务完成。升级会重启服务，先检查 Debian python3-websockets 依赖，缺少时需要能访问 APT 源。备份程序与数据库至 /root/pxe-console-backup-时间戳。保留 /etc/pxe-console、数据库、厂商包和已发布镜像。若自行改过 /opt/pxe-console 中的程序或构建脚本，请先核对本地修改，程序文件将被替换。
+适用于 v0.3.2、v0.4 和 v0.4.1 标准安装。解压到独立目录，在解压出的 pxe-console 目录运行 `sudo bash upgrade.sh`。提前结束终端并等待编译、任务完成。升级会重启服务，先检查 Debian python3-websockets 依赖，缺少时需要能访问 APT 源。备份程序与数据库至 /root/pxe-console-backup-时间戳。保留 /etc/pxe-console、数据库、厂商包和已发布镜像。若自行改过 /opt/pxe-console 中的程序或构建脚本，请先核对本地修改，程序文件将被替换。
 
 升级后强制刷新页面。已有配置管理公钥且能上报 SSH 主机公钥的 Agent 镜像可直接连接。若客户端来自旧的静态 boot.ipxe，请先核对 /proc/cmdline、pxe-agent 服务及实际镜像版本。无需为本次升级修改 DHCP、TFTP 或当前下发路由。
 

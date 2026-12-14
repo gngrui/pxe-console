@@ -8,3 +8,6 @@ __pycache__/
 *.token
 ssh_key*
 agent.json
+
+editor/node_modules/
+editor/meta.json

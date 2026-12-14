@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import terminal as bridge
+from catalog import Catalog
+from kernel import Kernel
 from live_output import wrap
 import os,json,sqlite3,time,threading,subprocess,secrets,hmac,re,ipaddress,hashlib,shutil
 from pathlib import Path
@@ -9,6 +11,8 @@ from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from urllib.parse import urlsplit,parse_qs
 BASE=Path(__file__).resolve().parent
 DATA=Path(os.getenv('PXE_DATA','/var/lib/pxe-console')); DATA.mkdir(parents=True,exist_ok=True)
+catalog=Catalog(BASE,DATA)
+kernel=Kernel(DATA,Path(os.getenv("PXE_SOURCE_DIR","/usr/src")))
 CONF=Path(os.getenv('PXE_CONF','/etc/pxe-console'))
 WEB=Path(os.getenv('PXE_WEB','/var/www/html'))
 URL=os.getenv('PXE_URL','http://192.168.254.10')
@@ -58,12 +62,15 @@ def boot(a):
     return f'#!ipxe\nkernel {path}/vmlinuz initrd=initrd.img boot=live components ip=dhcp fetch={path}/filesystem.squashfs\ninitrd {path}/initrd.img\nboot\n'
 def build(id,a,v,p):
     try:
-        f=DATA/f'build-{id}.packages'; f.write_text(p+'\n')
+        f=p/'apt.txt'
         with (DATA/f'build-{id}.log').open('w') as log:
-            rc=subprocess.call([str(BASE/'build-image.sh'),a,v,str(f)],stdout=log,stderr=subprocess.STDOUT)
+            rc=subprocess.call([str(BASE/'build-image.sh'),a,v,str(f),str(p)],stdout=log,stderr=subprocess.STDOUT)
         write('UPDATE images SET status=? WHERE id=?',('ready' if rc==0 and ready(a,v) else 'failed',id))
     except Exception as e:
         (DATA/f'build-{id}.log').write_text(str(e));write("UPDATE images SET status='failed' WHERE id=?",(id,))
+
+    finally:
+        shutil.rmtree(p,ignore_errors=True)
 
 def presence(d):
     age=max(0,time.time()-d['seen'])
@@ -93,12 +100,18 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not post and path == '/ws/terminal':
                 return bridge.connect(self, CONF, DATA)
-            if not post and path in ('/','/app.js','/style.css','/console.js','/xterm.js','/addon-fit.js','/xterm.css'):
+            if not post and path in ('/','/app.js','/style.css','/console.js','/extensions.js','/editor.js','/xterm.js','/addon-fit.js','/xterm.css'):
                 f=BASE/'static'/('index.html' if path=='/' else path[1:])
                 return self.send(f.read_bytes(),kind={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css'}[f.suffix])
             if not post and path.startswith('/boot/'):
                 return self.send(boot(path.split('/')[-1]),kind='text/plain')
             if not self.authorized(AGENT if path.startswith('/agent/') else ADMIN): return self.send({'error':'未授权'},401)
+            if post and path=='/api/upload-deb':
+                length=int(self.headers.get('Content-Length',0))
+                if not 0<length<=64*1024*1024: raise ValueError('文件必须在 64 MiB 以内')
+                blob=self.rfile.read(length)
+                if len(blob)!=length: raise ValueError('上传不完整')
+                return self.send(catalog.change(q['arch'][0],'upload',blob=blob))
             b={}
             if post:
                 n=int(self.headers.get('Content-Length',0))
@@ -111,16 +124,12 @@ class Handler(BaseHTTPRequestHandler):
                 for device in snapshot['devices']: device.update(presence(device))
                 return self.send(snapshot)
             if path=='/api/package-config' and not post:
-                local={}
-                for a in ('amd64','arm64'):
-                    local[a]=[]
-                    for f in sorted((BASE/'packages'/a).glob('*.deb')):
-                        try:
-                            name,arch,version=[subprocess.check_output(['dpkg-deb','-f',str(f),k],text=True,timeout=8).strip() for k in ('Package','Architecture','Version')]
-                            validate_vendor(f,a)
-                            local[a].append({'name':name,'arch':arch,'version':version,'file':f.name,'valid':True})
-                        except (OSError,ValueError,subprocess.SubprocessError): local[a].append({'file':f.name,'valid':False})
-                return self.send({'base':(BASE/'base-packages.txt').read_text().split(),'local':local})
+                return self.send(catalog.view())
+            if path=='/api/catalog' and post:
+                if b.get('op')=='upload': raise ValueError('请上传 DEB')
+                return self.send(catalog.change(b['arch'],b['op'],b.get('name',''),b.get('default',False)))
+            if path.startswith('/api/kernel/') and post:
+                return self.send(kernel.handle(path.split('/')[-1],b))
             if path=='/api/image-packages' and not post:
                 a=q['arch'][0];v=slug(q['version'][0]);p=WEB/'live'/archdir(a)/'versions'/v
                 row=query('SELECT * FROM images WHERE arch=? AND version=?',(a,v))[0]
@@ -139,8 +148,11 @@ class Handler(BaseHTTPRequestHandler):
                     c.execute('BEGIN IMMEDIATE')
                     if c.execute("SELECT 1 FROM images WHERE status='building'").fetchone(): raise ValueError('已有构建进行中')
                     i=max([c.execute('SELECT COALESCE(MAX(id),0) FROM images').fetchone()[0]]+[int(f.stem.split('-')[1]) for f in DATA.glob('build-*.log') if f.stem.split('-')[1].isdigit()])+1
+                    folder=DATA/('inputs-'+secrets.token_hex(10))
+                    if c.execute('SELECT 1 FROM images WHERE arch=? AND version=?',(a,v)).fetchone(): raise ValueError('版本已存在')
+                    p=catalog.freeze(a,b,folder)
                     c.execute('INSERT INTO images(id,arch,version,status,packages,created) VALUES(?,?,?,?,?,?)',(i,a,v,'building',p,time.time()))
-                threading.Thread(target=build,args=(i,a,v,'\n'.join(p.split())),daemon=True).start()
+                threading.Thread(target=build,args=(i,a,v,folder),daemon=True).start()
                 return self.send({'id':i})
             if path=='/api/import' and post:
                 a=b['arch'];v=slug(b['version'])

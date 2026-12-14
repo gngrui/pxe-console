@@ -43,6 +43,8 @@ const status = (x) =>
 const titles = {
   devices: "设备管理",
   images: "镜像管理",
+  catalog: "软件包管理",
+  kernel: "内核管理",
   scripts: "脚本库",
   workflows: "功能编排",
   jobs: "执行记录",
@@ -146,6 +148,7 @@ function render() {
   document
     .querySelectorAll("nav button")
     .forEach((b) => b.classList.toggle("active", b.dataset.page === page));
+  if (page === "catalog" || page === "kernel") return extensionPage(page);
   let h = "";
   if (page === "devices") {
     let ds = state.devices.filter((d) =>
@@ -202,7 +205,7 @@ function render() {
           metric(a + " 当前下发", esc(state.routes.find((r) => r.arch === a)?.version || "未设置")),
         )
         .join("") +
-      '</div><div class="panel"><div class="toolbar"><button class="primary" id="build">＋ 构建版本</button><button id="import">导入已有版本</button></div>' +
+      '</div><div class="panel"><div class="toolbar"><button class="primary" id="build">＋ 构建版本</button><button id="import">导入已有版本</button><button id="pkgManage">软件包管理</button></div>' +
       table(
         ["架构", "版本", "状态", "创建时间", "操作"],
         state.images.map((i) => {
@@ -370,6 +373,7 @@ function render() {
           .join(""),
     );
   });
+  if ($("pkgManage")) $("pkgManage").onclick = () => gotoPage("catalog");
   if ($("build")) {
     $("build").onclick = () => image(false);
     $("import").onclick = () => image(true);
@@ -390,7 +394,7 @@ async function imagePackages(i) {
         "</h2><p>" +
         (p.legacy
           ? "旧版或导入镜像：历史默认工具清单未保存，以下完整列表来自镜像实际安装记录。"
-          : "已从最终镜像验证的软件包，含基础、额外及本地 DEB。") +
+          : "已从最终镜像验证的软件包，按构建时的软件来源显示。") +
         '</p><div class="cards">' +
         metric("实际安装总数", p.installed.length) +
         metric("已识别指定包", p.requested.length) +
@@ -418,62 +422,6 @@ async function imagePackages(i) {
     notice(e.message);
     alert(e.message);
   }
-}
-async function image(importing) {
-  let config;
-  try {
-    if (!importing) config = await api("package-config");
-  } catch (e) {
-    return notice(e.message);
-  }
-  modal(
-    "<h2>" +
-      (importing ? "导入已有版本" : "构建镜像版本") +
-      '</h2><label>架构</label><select id="arch"><option>amd64</option><option>arm64</option></select><label>版本号</label><input id="ver" placeholder="例如 v0.3">' +
-      (importing
-        ? "<p>请先将三个镜像文件放入 live/架构/versions/版本号/。</p>"
-        : '<label>默认工具（自动安装）</label><div class="package-tags">' +
-          config.base.map((x) => '<span class="pill">' + esc(x) + "</span>").join("") +
-          '</div><label>本地 DEB / StorCLI（按架构）</label><div id="localPackages"></div><label>额外软件包（可选）</label><textarea id="packages" placeholder="htop fio sysstat&#10;tcpdump&#10;iperf3"></textarea><p class="hw-muted">填写 Debian 软件包名，空格或换行分隔，例如 htop fio sysstat。无需 apt install、逗号或 .deb 文件名。留空仅安装默认工具和本地 DEB。</p>') +
-      '<button class="primary" id="save">确认</button>',
-  );
-  function showLocal() {
-    if (importing) return;
-    let a = $("arch").value,
-      list = config.local[a],
-      ok =
-        list.some((x) => x.valid && /^storcli2/i.test(x.name || "")) &&
-        list.some((x) => x.valid && /^storcli(?!2)/i.test(x.name || ""));
-    $("localPackages").innerHTML =
-      list
-        .map(
-          (x) =>
-            "<div>" +
-            esc(x.name || x.file) +
-            " · " +
-            esc(x.version || "") +
-            " " +
-            status(x.valid ? "ready" : "failed") +
-            "</div>",
-        )
-        .join("") +
-      (ok
-        ? ""
-        : '<p class="hw-muted">缺少 ' +
-          a +
-          " StorCLI 或 StorCLI2 DEB。请将厂商安装包放入 /opt/pxe-console/packages/" +
-          a +
-          "/ 后重新打开构建窗口。</p>");
-    $("save").disabled = !ok || list.some((x) => !x.valid);
-  }
-  $("arch").onchange = showLocal;
-  showLocal();
-  $("save").onclick = () =>
-    action(importing ? "import" : "build", {
-      arch: $("arch").value,
-      version: $("ver").value,
-      packages: $("packages")?.value || "",
-    });
 }
 function script(s = {}) {
   modal(

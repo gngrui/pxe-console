@@ -29,6 +29,8 @@
         <nav>
           <button data-page="devices" data-icon="server">设备管理</button>
           <button data-page="images" data-icon="disc">镜像管理</button>
+          <button data-page="catalog" data-icon="import">软件包管理</button>
+          <button data-page="kernel" data-icon="code">内核管理</button>
           <button data-page="scripts" data-icon="code">脚本库</button>
           <button data-page="workflows" data-icon="run">功能编排</button>
           <button data-page="jobs" data-icon="list">执行记录</button>
@@ -51,7 +53,7 @@
     </section>
     <footer>
       <span id="connection">未连接</span><span id="counts"></span><button id="toggle">终端 0</button
-      ><span>PXE Fleet 0.4.1</span>
+      ><span>PXE Fleet 0.5</span>
     </footer>
     <div id="popup" hidden></div>
     <dialog id="modal">
@@ -65,6 +67,8 @@
     <script src="/xterm.js"></script>
     <script src="/addon-fit.js"></script>
     <script src="/app.js"></script>
+    <script src="/editor.js"></script>
+    <script src="/extensions.js"></script>
     <script src="/console.js"></script>
   </body>
 </html>

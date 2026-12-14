@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "scripts": {
+    "build": "esbuild main.js --bundle --minify --metafile=meta.json --outfile=../static/editor.js && node licenses.cjs"
+  },
+  "dependencies": {
+    "codemirror": "6.0.2",
+    "@codemirror/lang-cpp": "6.0.3",
+    "@codemirror/search": "6.7.3",
+    "esbuild": "0.28.2"
+  }
+}

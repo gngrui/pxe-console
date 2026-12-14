@@ -5,6 +5,12 @@ ARCH=$1
 VERSION=$2
 PKGFILE=$3
 BASE=$(cd "$(dirname "$0")"; pwd)
+APT_BASE="$BASE/base-packages.txt"
+DEB_DIR="$BASE/packages/$ARCH"
+if [[ -n "${4:-}" ]]; then
+    APT_BASE=/dev/null
+    DEB_DIR=$4
+fi
 source /etc/pxe-console/settings
 case "$ARCH" in amd64) WEB=x86_64;; arm64) WEB=arm64;; *) exit 2;; esac
 [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || exit 2
@@ -16,13 +22,13 @@ if [[ "$ARCH" == arm64 && "$(uname -m)" != aarch64 ]]; then
 fi
 lb config -a "$ARCH" --distribution trixie "${QEMU[@]}" --mirror-bootstrap "$MIRROR" --mirror-chroot "$MIRROR" --mirror-binary "$MIRROR" --security false --updates true --binary-images iso-hybrid --debian-installer none --apt-recommends false --apt-indices false --bootappend-live "boot=live components"
 mkdir -p config/package-lists config/includes.chroot/{etc/modules-load.d,etc/systemd/system/multi-user.target.wants,etc/network/interfaces.d,usr/local/sbin,root/.ssh} config/hooks/live
-tr ' ' '\n' < "$BASE/base-packages.txt" > config/package-lists/custom.list.chroot
+tr ' ' '\n' < "$APT_BASE" > config/package-lists/custom.list.chroot
 cat "$PKGFILE" >> config/package-lists/custom.list.chroot
 # Only install trusted vendor DEBs supplied for the target architecture.
 mkdir -p config/packages.chroot
 : > local-packages.txt
 shopt -s nullglob
-DEBS=("$BASE/packages/$ARCH/"*.deb)
+DEBS=("$DEB_DIR/"*.deb)
 storcli_found=0
 storcli2_found=0
 for deb in "${DEBS[@]}"; do
@@ -104,7 +110,7 @@ trap 'rm -rf "$STAGE"' EXIT
 cp binary/live/vmlinuz-* "$STAGE/vmlinuz"
 cp binary/live/initrd.img-* "$STAGE/initrd.img"
 cp binary/live/filesystem.squashfs "$STAGE/"
-python3 "$BASE/package_manifest.py" "$STAGE/filesystem.squashfs" "$BASE/base-packages.txt" "$PKGFILE" local-packages.txt "$ARCH" > "$STAGE/packages.json"
+python3 "$BASE/package_manifest.py" "$STAGE/filesystem.squashfs" "$APT_BASE" "$PKGFILE" local-packages.txt "$ARCH" "$DEB_DIR/local.json" > "$STAGE/packages.json"
 unsquashfs -l "$STAGE/filesystem.squashfs" > image-files.txt
 grep -Eq '/usr/local/bin/(storcli64|storcli)$' image-files.txt
 grep -q '/usr/local/bin/storcli2$' image-files.txt

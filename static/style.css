@@ -666,3 +666,124 @@ dialog:has(#key) #closeModal {
 .pill.late {
   color: #946000;
 }
+.work,
+.explorer,
+.source {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.work .toolbar,
+.lookup,
+.formRow {
+  padding: 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: #f4f5f6;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+}
+.intro {
+  margin: 20px;
+  max-width: 660px;
+}
+.catalogList,
+.files,
+.intro {
+  overflow: auto;
+}
+.catalogList {
+  padding: 0 12px;
+}
+.catalogList label,
+.choices label {
+  margin: 0;
+  font-weight: 400;
+  font-size: 13px;
+}
+.catalogList td {
+  width: 20%;
+}
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+  gap: 6px;
+  border: 1px solid var(--line);
+  padding: 9px;
+}
+#choices h3 {
+  margin: 14px 0 7px;
+}
+.panes {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.explorer {
+  flex: none;
+  width: 26%;
+  min-width: 235px;
+  border-right: 1px solid var(--line);
+  resize: horizontal;
+  overflow: auto;
+  max-width: 60%;
+}
+.lookup input {
+  min-width: 60px;
+  flex: 1;
+}
+.files button {
+  display: block;
+  min-width: 100%;
+  text-align: left;
+  background: white;
+  border: 1px solid transparent;
+  white-space: pre;
+}
+.files .modified {
+  color: #005a9e;
+  font-weight: 600;
+}
+.filename {
+  padding: 7px 12px;
+  background: #e8eff6;
+  overflow-wrap: anywhere;
+  font:
+    13px Consolas,
+    monospace;
+  min-height: 31px;
+}
+.cmHost {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.history {
+  max-width: 210px;
+}
+.kernelbar strong {
+  font:
+    13px Consolas,
+    monospace;
+}
+.patch .plus {
+  color: #9beba1;
+}
+.patch .minus {
+  color: #ffb5a8;
+}
+@media (max-width: 700px) {
+  .panes {
+    flex-direction: column;
+  }
+  .explorer {
+    width: 100%;
+    max-width: 100%;
+    height: 36%;
+    resize: vertical;
+  }
+}
