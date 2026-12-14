@@ -133,14 +133,14 @@ function run(action) {
   if (action === "refresh") return refresh();
   if (action === "about")
     return modal(
-      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.10.0 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
+      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.10.1 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
     );
   if (action === "dock") return toggleDock();
   if (["build", "import"].includes(action)) {
     gotoPage("images");
     return image(action === "import");
   }
-  const d = state.devices.find((x) => x.id === current);
+  const d = state.devices?.find((x) => x.id === current);
   if (action === "dispatch" && selected.size) return dispatch();
   if (!d || page !== "devices" || !document.querySelector("tr.chosen")) {
     gotoPage("devices");
@@ -270,7 +270,7 @@ async function connect(s) {
   }
 }
 function ssh(id, outputOnly = false) {
-  const d = state.devices.find((x) => x.id === id);
+  const d = state.devices?.find((x) => x.id === id);
   if (!d) return;
   const s = {
     id,

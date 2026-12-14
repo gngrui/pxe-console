@@ -858,7 +858,7 @@ nav details button{padding-left:19px;min-height:29px}
 .splitPatch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:#c9d4df}
 .splitPatch b{background:#e6edf4;padding:7px 12px}
 .patch .splitPatch pre{margin:0;white-space:pre;overflow:auto;min-width:0;max-height:58vh;line-height:20px}
-.patch pre{max-height:62vh}
+.patch > pre{max-height:62vh;overflow:auto;min-width:0;white-space:pre;margin:10px 0 0}
 .hw-tabs,.hw-export{flex-wrap:wrap;gap:5px}
 #scanStamp{display:inline-block;margin-left:12px;color:#425d73}
 .scan9{white-space:nowrap}
@@ -881,3 +881,8 @@ nav details button{padding-left:19px;min-height:29px}
 #content .panel > .tablewrap tbody tr:last-child > td {
   border-bottom: 0;
 }
+.rfForm{display:grid;gap:12px}
+.rfForm>div{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.rfForm label{margin:0;flex:1;min-width:170px}
+.rfForm input:not([type=checkbox]){display:block;margin-top:4px;width:100%}
+.rfForm #rfStatus{color:#175588}

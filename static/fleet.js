@@ -250,6 +250,8 @@ document.addEventListener(
         kind: a.withdraw.startsWith("K") ? "kernel" : "image",
         id: +a.withdraw.slice(1),
       });
+    if (!(a.derive || a.inspect || a.unlock) || !Array.isArray(state.images))
+      return;
     const i = state.images.find(
       (x) => x.id === +(a.derive || a.inspect || a.unlock),
     );

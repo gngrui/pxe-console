@@ -56,7 +56,6 @@ def test(folder):
     with patch.object(rf, "discover", return_value={"state": "no_descriptor"}):
         assert rf.scan(None)["state"] == "no_descriptor"
     (folder / "vault.key").write_bytes(Fernet.generate_key())
-    (folder / "bmc.token").write_text("special")
     subprocess.run(
         [
             "openssl",
@@ -153,7 +152,7 @@ def test(folder):
     def submit(scan):
         inv = dict(
             boot_id="test",
-            agent_version="0.10.0",
+            agent_version="0.10.1",
             serial="SAMPLE",
             disks={},
             network=[],
@@ -174,19 +173,31 @@ def test(folder):
         device = submit(sample)
 
         def admin(op, **kw):
-            return post(
-                "/api/bmc", dict(device=device, key="special", op=op, pin=pin, **kw)
+            return post("/api/bmc", dict(device=device, op=op, pin=pin, **kw))
+
+        def fetch(info, path, secret=secret):
+            return rf.broker(
+                url,
+                context,
+                "demo-agent",
+                dict(
+                    device=device,
+                    pin=info["pin"],
+                    host=info["service"],
+                    port=info["port"],
+                    path=path,
+                    secret=secret,
+                ),
+                info,
             )
 
-        def fetch(pin, failed=False, secret=secret):
-            return post(
-                "/agent/bmc", dict(device=device, pin=pin, secret=secret, failed=failed)
-            )
-
+        path = "/redfish/v1/SessionService/Sessions"
         admin("save", scope="default", user="monitor", password="test-secret")
-        assert not fetch(pin)
-        admin("approve", code=proof[:16])
-        assert not fetch("changed") and not fetch(pin, secret="wrong")
+        assert not fetch(sample, path)
+        post("/api/bmc", dict(op="batch", ids=[dict(device=device, pin=pin)]))
+        assert not fetch(dict(sample, pin="changed"), path) and not fetch(
+            sample, path, secret="wrong"
+        )
         scan = rf.scan(fetch)
         assert (
             scan["state"] == "ok"
@@ -198,14 +209,22 @@ def test(folder):
             errors="ignore"
         )
         admin("save", scope="local", user="monitor", password="wrong")
-        admin("approve", code=proof[:16])
-        assert rf.scan(fetch)["state"] == "blocked" and fetch(pin) == {"blocked": True}
+        admin("approve")
+        assert rf.scan(fetch)["state"] == "blocked" and fetch(sample, path) == {
+            "blocked": True
+        }
         admin("delete", scope="local")
-        assert not fetch(pin)
-        admin("approve", code=proof[:16])
-        assert fetch(pin)["password"] == "test-secret"
+        assert rf.scan(fetch)["state"] == "ok"
+        secret = "new-boot"
+        proof = hashlib.sha256(secret.encode()).hexdigest()
+        submit(sample)
+        assert fetch(sample, path, secret)["token"] == "temp"
+        admin("policy", enabled=True, auto=False, hours=1, interval=90)
+        assert not fetch(sample, path, secret)
+        admin("policy", enabled=True, auto=True, hours=0, interval=300)
+        submit(scan)
         admin("revoke")
-        assert not fetch(pin)
+        assert not fetch(sample, path, secret)
     print(
         "PASS SMBIOS, TLS, pin and pairing, encrypted profiles, override, lockout, fallback and session cleanup"
     )
@@ -220,7 +239,14 @@ def test(folder):
                 ignore_https_errors=True, viewport={"width": 1440, "height": 900}
             )
             p.set_default_timeout(4000)
-            p.goto(url)
+            dialogs = []
+
+            def record(dialog):
+                dialogs.append(dialog.message)
+                dialog.dismiss()
+
+            p.on("dialog", record)
+            p.goto(url.replace("https:", "http:"))
             p.fill("#key", "demo")
             p.press("#key", "Enter")
             p.click("[data-detail]")
@@ -239,12 +265,26 @@ def test(folder):
                 and "Drives" in text
             )
             p.click("#rfSetup")
-            p.fill("#rfKey", "special")
-            p.click("[data-rf=status]")
+
             p.wait_for_selector('#rfStatus:has-text("全局 已设置")')
+            p.click("#closeModal")
+            p.click("#rfGlobal")
+            p.wait_for_selector("#rfInterval")
+            p.fill("#rfInterval", "90")
+            p.click("[data-rf=policy]")
+            p.wait_for_selector("#rfStatus:has-text('已更新')")
+            assert admin("status")["interval"] == 90
+            if os.getenv("RF_SHOT"):
+                p.screenshot(path=os.getenv("RF_SHOT"))
+            p.click("#closeModal")
+            p.click("#logout")
+            p.fill("#key","demo")
+            p.click("#signin")
+            p.wait_for_selector("#rfGlobal")
+            assert not dialogs, dialogs
             browser.close()
             print(
-                "PASS HTTPS Chromium hardware tab, diagnostic privacy, credentials UI"
+                "PASS HTTP Chromium and HTTPS Agent on one port, hardware tab, diagnostic privacy, credentials UI"
             )
     app.shutdown()
     m.shutdown()

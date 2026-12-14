@@ -5,7 +5,7 @@ function scanLabel(d, i) {
       { running: "扫描中", failed: "扫描失败", pending: "等待响应" }[
         d.scan_state
       ] ||
-      (!["0.9", "0.10.0"].includes(i.agent_version)
+      (!["0.9", "0.10.0", "0.10.1"].includes(i.agent_version)
         ? "旧 Agent"
         : i.issues?.length
           ? "部分缺失"
@@ -684,13 +684,14 @@ function report(ds) {
   });
 }
 const rfState = {
+  disabled: "已关闭 Redfish 采集",
   no_descriptor: "未发现 Type 42 USB Redfish 描述",
   no_usb: "未匹配到 USB 网卡",
   ambiguous: "多个候选，未配置",
   unsupported: "地址、VLAN 或接口模式不支持",
   unconfigured: "未生成内部网卡配置",
   bad_root: "服务入口异常",
-  pair: "已发现服务，请核对指纹并配对",
+  pair: "已发现服务，等待设备授权",
   blocked: "认证失败，已暂停",
   login_error: "会话创建失败",
   partial: "部分资源缺失或超时",
@@ -788,15 +789,12 @@ function rfGroups(f, r, add) {
 }
 function rfPanel(d, i) {
   const f = i.redfish;
-  if (!f) return "<p>需使用 v0.10.0 完整构建的镜像并等待首次扫描。</p>";
-  const secure = location.protocol === "https:";
+  if (!f) return "<p>需使用 v0.10.1 完整构建的镜像并等待首次扫描。</p>";
   return (
     '<div class="topo9"><b>' +
     esc(rfState[f.state] || "未知") +
     '</b>　<button id="rfSample">导出脱敏诊断</button> ' +
-    (secure
-      ? '<button id="rfSetup">凭据与授权</button>'
-      : "请从 HTTPS 8443 管理凭据") +
+    '<button id="rfSetup">凭据与授权</button>' +
     "</div>"
   );
 }
@@ -846,57 +844,95 @@ function rfBind(d, i) {
       "application/json",
     );
   };
-  if ($("rfSetup"))
-    $("rfSetup").onclick = () => {
-      modal(
-        "<h2>Redfish · " +
-          esc(d.ip) +
-          '</h2><label>BMC 管理令牌<input type="password" autocomplete="off" id="rfKey"></label><button data-rf="status">查询状态</button><p id="rfStatus">单机凭据优先。修改凭据后需重新配对。仅限隔离测试网和专用只读账号，授权期间客户端 root 可接触凭据。</p><select id="rfScope"><option value="local">仅此设备</option><option value="default">全局默认</option></select><label>只读用户<input id="rfUser" autocomplete="off"></label><label>密码<input type="password" autocomplete="new-password" id="rfPass"></label><button data-rf="save">保存凭据</button> <button data-rf="delete">删除凭据</button><p>请独立核对 BMC 证书 SHA-256</p><code style="overflow-wrap:anywhere">' +
-          esc(f.pin || "尚未发现") +
-          '</code><label>客户端配对码 · sudo cat /run/pxe-pair<input id="rfCode" maxlength="16"></label><button data-rf="approve">确认指纹并授权 8 小时</button> <button data-rf="revoke">撤销授权</button> <button id="rfBack">返回详情</button>',
-      );
-      $("rfBack").onclick = () => detail(d, "rf");
-      document.querySelectorAll("[data-rf]").forEach(
-        (b) =>
-          (b.onclick = safe(async () => {
-            const op = b.dataset.rf,
-              scope = $("rfScope").value;
-            if (
-              ["save", "delete"].includes(op) &&
-              !confirm(
-                "确认" +
-                  b.textContent +
-                  "？" +
-                  (scope === "default"
-                    ? "所有使用默认凭据的设备需重新授权。"
-                    : "本机需重新授权。"),
-              )
+  if ($("rfSetup")) $("rfSetup").onclick = safe(() => rfSettings(d, f));
+}
+document.addEventListener(
+  "click",
+  safe(async (e) => {
+    if (e.target.closest("#rfGlobal")) await rfSettings();
+  }),
+);
+async function rfSettings(d, f) {
+  const device = d?.id || "";
+  const config = await api("bmc", { device, op: "status" });
+  const ids = [...selected];
+  modal(`<h2>Redfish · ${d ? esc(d.ip) : "全局设置"}</h2>
+ <div class="rfForm">
+ ${
+   !d
+     ? `<div><label><input id="rfEnabled" type="checkbox" ${config.enabled ? "checked" : ""}> 启用 Redfish 采集</label>
+ <label><input id="rfAuto" type="checkbox" ${config.auto ? "checked" : ""}> 已信任设备重启后自动授权</label></div>
+ <div><label>硬件扫描周期（秒）<input type="number" min="60" max="86400" id="rfInterval" value="${config.interval}"></label>
+ <label>新授权有效期（小时，0 为长期）<input type="number" min="0" max="8760" id="rfHours" value="${config.hours}"></label></div>
+ <div><button data-rf="policy">保存策略</button><button data-rf="batch" ${ids.length ? "" : "disabled"}>信任选中设备（${ids.length}）</button></div>`
+     : ""
+ }
+ <strong>${d ? "单机凭据（优先于全局）" : "默认只读凭据"}</strong>
+ <div><label>用户名<input id="rfUser" autocomplete="off"></label><label>密码<input type="password" autocomplete="new-password" id="rfPass"></label></div>
+ <div><button data-rf="save">保存凭据</button><button data-rf="delete">删除凭据</button></div>
+ ${d ? `<div><button data-rf="approve" ${f.pin ? "" : "disabled"}>信任此设备</button><button data-rf="revoke">撤销信任</button><button id="rfBack">返回详情</button></div>` : ""}
+ <strong id="rfStatus" role="status"></strong>
+ <small>仅限隔离实验网。HTTP 网页提交的密码与管理令牌为明文。请使用专用只读账号。首次信任后，BMC 证书改变需重新确认。</small></div>`);
+  function status(x) {
+    $("rfStatus").textContent =
+      "全局 " +
+      (x.default ? "已设置" : "未设置") +
+      (d
+        ? " · 单机 " +
+          (x.local ? "已设置" : "未设置") +
+          " · " +
+          (x.blocked ? "认证暂停" : x.authorized ? "已信任" : "未授权")
+        : "");
+  }
+  status(config);
+  if (d) $("rfBack").onclick = () => detail(d, "rf");
+  document.querySelectorAll("[data-rf]").forEach(
+    (btn) =>
+      (btn.onclick = safe(async () => {
+        const op = btn.dataset.rf;
+        if (op === "batch") {
+          const list = await hwCall(ids);
+          const items = list.map((row) => ({
+            device: row.id,
+            pin: obj(row.inventory).redfish?.pin,
+          }));
+          if (items.some((x) => !x.pin))
+            throw Error("选中项中存在未发现 BMC 的设备，请仅选择已发现的设备");
+          if (
+            !confirm(
+              "仅信任已核对的实验设备。确认登记以下设备？\\n" +
+                list.map((x) => x.ip + " · " + x.serial).join("\\n"),
             )
-              return;
-            const result = await api("bmc", {
-              device: d.id,
-              op,
-              scope,
-              key: $("rfKey").value,
-              pin: f.pin,
-              code: $("rfCode").value,
-              ...(op === "save"
-                ? { user: $("rfUser").value, password: $("rfPass").value }
-                : {}),
-            });
-            $("rfPass").value = "";
-            $("rfStatus").textContent =
-              "全局 " +
-              (result.default ? "已设置" : "未设置") +
-              " · 单机 " +
-              (result.local ? "已设置" : "未设置") +
-              " · " +
-              (result.blocked
-                ? "认证暂停"
-                : result.authorized
-                  ? "已授权，请返回详情重新扫描"
-                  : "未授权");
-          })),
-      );
-    };
+          )
+            return;
+          const result = await api("bmc", { op, ids: items });
+          $("rfStatus").textContent =
+            "已信任 " + result.count + " 台，正在请求重新扫描";
+          await requestScan(ids);
+          return;
+        }
+        if (op === "delete" && !confirm("确认删除该凭据？")) return;
+        const result = await api("bmc", {
+          op,
+          device,
+          pin: f?.pin,
+          scope: d ? "local" : "default",
+          ...(op === "policy"
+            ? {
+                auto: $("rfAuto").checked,
+                enabled: $("rfEnabled").checked,
+                interval: $("rfInterval").value,
+                hours: $("rfHours").value,
+              }
+            : {}),
+          ...(op === "save"
+            ? { user: $("rfUser").value, password: $("rfPass").value }
+            : {}),
+        });
+        $("rfPass").value = "";
+        status(result);
+        $("rfStatus").textContent += " · 已更新";
+        if (op === "approve") await requestScan([device]);
+      })),
+  );
 }

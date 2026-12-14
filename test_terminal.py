@@ -253,6 +253,7 @@ if __name__ == '__main__':
 exec /usr/bin/ssh -p 24228 -o HostKeyAlias=127.0.0.1 "${{@:1:$#-1}}" root@127.0.0.1
 """)
         (d/'ssh').chmod(0o700)
+        subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=127.0.0.1","-keyout",str(d/"fleet.key"),"-out",str(d/"fleet.crt")],check=True,stderr=subprocess.DEVNULL)
         (d/'admin.token').write_text('local-test')
         (d/'agent.json').write_text('{"token":"local-test"}')
         env = dict(os.environ, PXE_BIND='127.0.0.1', PXE_DATA=tmp, PXE_CONF=tmp, PXE_PORT='18991',

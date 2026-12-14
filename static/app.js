@@ -191,7 +191,7 @@ function render() {
       ) +
       '</div><div class="panel"><div class="toolbar"><input id="search" placeholder="搜索 IP / SN / 型号" value="' +
       esc(search) +
-      '"><button id="all">全选当前</button><button id="none">清空选择</button><button data-rescan>重新扫描</button><button data-report>导出硬件</button><button data-assign>指定镜像</button><button id="dispatch" class="primary">下发任务（' +
+      '"><button id="all">全选当前</button><button id="none">清空选择</button><button data-rescan>重新扫描</button><button data-report>导出硬件</button><button id="rfGlobal">Redfish 设置</button><button data-assign>指定镜像</button><button id="dispatch" class="primary">下发任务（' +
       selected.size +
       "）</button></div>" +
       table(
@@ -1134,7 +1134,7 @@ function displayHardware(d, active = "overview") {
     $("scanStamp").textContent = "  已请求扫描，完成后刷新详情";
   });
   $("rescanOne").disabled =
-    !["0.9", "0.10.0"].includes(i.agent_version) ||
+    !["0.9", "0.10.0", "0.10.1"].includes(i.agent_version) ||
     ["pending", "running"].includes(d.scan_state);
   show(active);
 }

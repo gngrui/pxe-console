@@ -56,6 +56,8 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS images(id INTEGER PRIMARY KEY,arch TEXT,version TEXT,status TEXT,packages TEXT,created REAL,UNIQUE(arch,version));
     CREATE TABLE IF NOT EXISTS routes(arch TEXT PRIMARY KEY,version TEXT);
     CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY,ip TEXT,serial TEXT,seen REAL,inventory TEXT);
+    CREATE TABLE IF NOT EXISTS rf_settings(id INTEGER PRIMARY KEY,enabled INTEGER,auto INTEGER,interval INTEGER,hours INTEGER);
+    INSERT OR IGNORE INTO rf_settings VALUES(1,1,1,300,0);
     CREATE TABLE IF NOT EXISTS bmc_identity(device TEXT PRIMARY KEY,proof TEXT);
     CREATE TABLE IF NOT EXISTS bmc_profiles(device TEXT PRIMARY KEY,data BLOB);
     CREATE TABLE IF NOT EXISTS bmc_grants(device TEXT PRIMARY KEY,boot TEXT,proof TEXT,pin TEXT,expires REAL,blocked INTEGER);
@@ -442,13 +444,23 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send({"error": "请求过大"}, 413)
                 b = json.loads(self.rfile.read(n) or b"{}")
             if post and path in ("/api/bmc", "/agent/bmc"):
-                if not isinstance(self.connection, ssl.SSLSocket):
-                    return self.send({"error": "请使用 HTTPS 8443"}, 403)
+                if path == "/agent/bmc" and not isinstance(
+                    self.connection, ssl.SSLSocket
+                ):
+                    return self.send({"error": "请使用 HTTPS 8088"}, 403)
                 with db() as c:
                     c.execute("BEGIN IMMEDIATE")
                     response = bmc.manage(
                         c, CONF, b, path == "/agent/bmc", self.client_address[0]
                     )
+                if path == "/agent/bmc" and "password" in response:
+                    status = bmc.session(self, b, response)
+                    if status in (400, 401, 403, 429):
+                        write(
+                            "UPDATE bmc_grants SET blocked=1 WHERE device=? AND pin=?",
+                            (b["device"], b["pin"]),
+                        )
+                    return
                 return self.send(response)
             if path == "/api/hardware" and post:
                 ids = b.get("ids")
@@ -475,7 +487,7 @@ class Handler(BaseHTTPRequestHandler):
                         if op == "scan":
                             if row["status"] != "在线" or json.loads(
                                 r["inventory"]
-                            ).get("agent_version") not in ("0.9", "0.10.0"):
+                            ).get("agent_version") not in ("0.9", "0.10.0", "0.10.1"):
                                 raise ValueError(
                                     row["ip"] + " 需要在线的 v0.9 或更新 Agent"
                                 )
@@ -1043,7 +1055,7 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT ticket FROM scans WHERE device=?", (d,)
                     ).fetchone()
                     ticket = oldscan[0] if oldscan else ""
-                    if inv.get("agent_version") in ("0.9", "0.10.0"):
+                    if inv.get("agent_version") in ("0.9", "0.10.0", "0.10.1"):
                         if ticket == b.get("scan_ack"):
                             ticket = ""
                         state = b.get("scan_state")
@@ -1056,7 +1068,10 @@ class Handler(BaseHTTPRequestHandler):
                     elif oldscan:
                         c.execute("DELETE FROM scans WHERE device=?", (d,))
                         ticket = ""
-                return self.send({"device": d, "job": job, "scan_ticket": ticket})
+                    policy = bmc.settings(c)
+                return self.send(
+                    {"device": d, "job": job, "scan_ticket": ticket, "rf": policy}
+                )
             if path == "/agent/result" and post:
                 with db() as c:
                     c.execute("BEGIN IMMEDIATE")
@@ -1110,13 +1125,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    bind = os.getenv("PXE_BIND", "127.0.0.1")
+    port = int(os.getenv("PXE_PORT", "8088"))
     if not DEMO:
-        if (CONF / "fleet.crt").exists():
-            bmc.start(
-                ThreadingHTTPServer, Handler, os.getenv("PXE_BIND", "127.0.0.1"), CONF
-            )
         threading.Thread(target=loop, daemon=True).start()
-    ThreadingHTTPServer(
-        (os.getenv("PXE_BIND", "127.0.0.1"), int(os.getenv("PXE_PORT", "8088"))),
-        Handler,
-    ).serve_forever()
+        http = bmc.listener(ThreadingHTTPServer, Handler, bind, CONF, port)
+    else:
+        http = ThreadingHTTPServer((bind, port), Handler)
+    http.serve_forever()

@@ -15,9 +15,8 @@ test -s fleet.key
 if [[ ! -s vault.key ]]; then
     /usr/bin/python3 -c 'from cryptography.fernet import Fernet;print(Fernet.generate_key().decode())' >vault.key
 fi
-test -s bmc.token || openssl rand -hex 32 >bmc.token
-chmod 600 fleet.key vault.key bmc.token
-echo "https://$ip:8443/  BMC authorization: sudo cat /etc/pxe-console/bmc.token"
+chmod 600 fleet.key vault.key
+echo "http://$ip:8088/"
 openssl x509 -in fleet.crt -noout -fingerprint -sha256
 /usr/bin/python3 - <<'PY'
 import ssl

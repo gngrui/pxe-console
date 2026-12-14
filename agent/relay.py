@@ -15,7 +15,7 @@ def main():
             cfg = json.load(file)
         ctx=None
         if os.path.isfile('/etc/pxe-fleet.crt'):
-            cfg['url']='https://'+urllib.parse.urlsplit(cfg['url']).hostname+':8443'
+            cfg['url']='https://'+urllib.parse.urlsplit(cfg['url']).hostname+':8088'
             ctx=ssl.create_default_context(cafile='/etc/pxe-fleet.crt')
         last = ''
         while True:

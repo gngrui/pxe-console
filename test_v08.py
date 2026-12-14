@@ -62,8 +62,12 @@ def test(d):
         p.press("#key", "Enter")
         p.click("[data-page=tree]")
         p.wait_for_selector(".child")
-        assert p.locator(".family section").first.evaluate("s => getComputedStyle(s).margin === '8px 10px'")
-        assert p.locator("[data-page=tree] path").get_attribute("d") != p.locator("[data-page=images] path").get_attribute("d")
+        assert p.locator(".family section").first.evaluate(
+            "s => getComputedStyle(s).margin === '8px 10px'"
+        )
+        assert p.locator("[data-page=tree] path").get_attribute("d") != p.locator(
+            "[data-page=images] path"
+        ).get_attribute("d")
         assert p.locator("[data-fold]").count() == 1
         shot("tree")
         p.click("[data-fold]")
@@ -167,6 +171,12 @@ def test(d):
             )
         )
         p.click(".diff")
+        p.wait_for_selector(".patch > pre")
+        assert p.locator(".patch > pre").evaluate("""el=>{
+            el.append(document.createTextNode("long line\\n".repeat(200)));
+            el.scrollTop=el.scrollHeight;
+            return getComputedStyle(el).overflowY==='auto' && el.scrollTop>100;
+        }""")
         p.click("#side")
         assert p.locator(".splitPatch pre").count() == 2
         assert not errors, errors

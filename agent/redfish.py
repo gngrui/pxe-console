@@ -341,6 +341,51 @@ def configured(info):
     return path.is_file() and path.read_text() == network(info)
 
 
+def broker(url, context, token, body, info):
+    # Forward only encrypted BMC TLS records on the identified USB interface.
+    endpoint = urlsplit(url)
+    conn = http.client.HTTPSConnection(
+        endpoint.hostname, endpoint.port, context=context, timeout=16
+    )
+    try:
+        conn.request(
+            "POST",
+            "/agent/bmc",
+            json.dumps(body),
+            {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        )
+        sock = conn.sock
+        reply = conn.getresponse()
+        if reply.status != 200:
+            raise OSError("broker")
+        if reply.getheader("Content-Type") != "application/octet-stream":
+            return json.loads(reply.read())
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
+            raw.settimeout(5)
+            raw.setsockopt(
+                socket.SOL_SOCKET, socket.SO_BINDTODEVICE, info["name"].encode() + b"\0"
+            )
+            raw.connect((info["service"], info["port"]))
+            for _ in range(180):
+                tag = reply.read(1)
+                size = int.from_bytes(reply.read(4), "big")
+                if size > 131072:
+                    raise ValueError("size")
+                data = reply.read(size)
+                if tag == b"J":
+                    return json.loads(data)
+                if tag == b"W":
+                    raw.sendall(data)
+                elif tag == b"R":
+                    block = raw.recv(65536)
+                    sock.sendall(len(block).to_bytes(4, "big") + block)
+                else:
+                    raise OSError("bad frame")
+            raise TimeoutError()
+    finally:
+        conn.close()
+
+
 def scan(fetch):
     info = {}
     try:
@@ -356,11 +401,6 @@ def scan(fetch):
         info.update(pin=client.pin, http=status)
         if status not in (200, 401, 403) or not isinstance(root, dict):
             return dict(info, state="bad_root")
-        credentials = fetch(client.pin, False)
-        if credentials.get("blocked"):
-            return dict(info, state="blocked")
-        if not credentials:
-            return dict(info, state="pair")
         session = (
             root.get("Links", {})
             .get("Sessions", {})
@@ -368,14 +408,14 @@ def scan(fetch):
         )
         if not validpath(session) or not session.rstrip("/").endswith("/Sessions"):
             return dict(info, state="bad_root")
-        status, path = client.request(
-            session,
-            "POST",
-            {"UserName": credentials["user"], "Password": credentials["password"]},
-        )
-        if status in (400, 401, 403, 429):
-            fetch(client.pin, True)
+        result = fetch(info, session)
+        if not result:
+            return dict(info, state="pair")
+        status = result.get("status", 0)
+        if result.get("blocked") or status in (400, 401, 403, 429):
             return dict(info, state="blocked")
+        client.token = result.get("token", "")
+        path = result.get("location", "")
         if not client.token:
             return dict(info, state="login_error", http=status)
         try:

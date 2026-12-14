@@ -45,7 +45,7 @@ def extended():
         return p.resolve().name if p.is_symlink() else ""
 
     data = {
-        "agent_version": "0.10.0",
+        "agent_version": "0.10.1",
         "release": os.uname().release,
         "pci_devices": [],
         "modules": [],
@@ -284,15 +284,12 @@ def main():
     )
     CFG.update(json.loads(Path("/etc/pxe-agent.json").read_text()))
     dmi = "/sys/class/dmi/id/"
-    CFG["url"] = "https://" + urllib.parse.urlsplit(CFG["url"]).hostname + ":8443"
+    CFG["url"] = "https://" + urllib.parse.urlsplit(CFG["url"]).hostname + ":8088"
     secret = secrets.token_hex(32)
     proof = hashlib.sha256(secret.encode()).hexdigest()
-    code = Path("/run/pxe-pair")
-    code.write_text(proof[:16] + "\n")
-    code.chmod(0o600)
     inventory = {
         "proof": proof,
-        "agent_version": "0.10.0",
+        "agent_version": "0.10.1",
         "serial": read(dmi + "product_serial"),
         "uuid": read(dmi + "product_uuid"),
         "boot_id": read("/proc/sys/kernel/random/boot_id"),
@@ -309,11 +306,25 @@ def main():
     requested = ""
     scan_state = "running"
 
-    def credentials(pin, failed):
+    policy = {"enabled": 1, "interval": 300}
+    initial = threading.Event()
+
+    def credentials(info, path):
         if not device:
             return {}
-        return post(
-            "/agent/bmc", dict(device=device, pin=pin, secret=secret, failed=failed)
+        return redfish.broker(
+            CFG["url"],
+            context,
+            CFG["token"],
+            dict(
+                device=device,
+                pin=info["pin"],
+                secret=secret,
+                path=path,
+                host=info["service"],
+                port=info["port"],
+            ),
+            info,
         )
 
     def scan():
@@ -324,7 +335,13 @@ def main():
             start = time.monotonic()
             try:
                 result = collect()
-                result.update(proof=proof, redfish=redfish.scan(credentials))
+                initial.wait(8)
+                result.update(
+                    proof=proof,
+                    redfish=redfish.scan(credentials)
+                    if policy["enabled"]
+                    else {"state": "disabled"},
+                )
                 result = bounded(result)
                 inventory = {
                     **result,
@@ -336,7 +353,9 @@ def main():
             except Exception:
                 traceback.print_exc()
                 scan_state = "failed"
-            wake.wait(300)
+            last = time.monotonic()
+            while not wake.wait(1) and time.monotonic() - last < policy["interval"]:
+                pass
 
     def execute(job, dev):
         for i, step in enumerate(job["steps"]):
@@ -389,6 +408,11 @@ def main():
                     sent = None
                     continue
                 device = reply["device"]
+                if "rf" in reply:
+                    if initial.is_set() and reply["rf"]["enabled"] != policy["enabled"]:
+                        wake.set()
+                    policy.update(reply["rf"])
+                initial.set()
                 sent = snapshot
                 ticket = reply.get("scan_ticket")
                 if ticket and requested != ticket:
