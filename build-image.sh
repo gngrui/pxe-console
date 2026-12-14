@@ -29,7 +29,20 @@ QEMU=()
 if [[ "$ARCH" == arm64 && "$(uname -m)" != aarch64 ]]; then
  QEMU=(--bootstrap-qemu-arch arm64 --bootstrap-qemu-static /usr/bin/qemu-aarch64-static)
 fi
-lb config "${KOPTS[@]}" -a "$ARCH" --distribution trixie "${QEMU[@]}" --mirror-bootstrap "$MIRROR" --mirror-chroot "$MIRROR" --mirror-binary "$MIRROR" --security false --updates true --binary-images iso-hybrid --debian-installer none --apt-recommends false --apt-indices false --bootappend-live "boot=live components"
+# Keep the published APT mirror independent of the build-only cache.
+BUILD_MIRROR=$MIRROR
+if [[ ${PXE_PACKAGE_CACHE:-on} == on && $MIRROR == http://* ]]; then
+    candidate="http://127.0.0.1:3142/${MIRROR#http://}"
+    if systemctl is-active --quiet apt-cacher-ng &&
+       curl --noproxy '*' -fsS --max-time 15 "${candidate%/}/dists/trixie/InRelease" -o cache-probe &&
+       grep -q '^-----BEGIN PGP SIGNED MESSAGE-----' cache-probe; then
+        BUILD_MIRROR=$candidate
+        echo "PXE package cache: enabled (127.0.0.1:3142)"
+    else
+        echo "PXE package cache: unavailable, using direct mirror"
+    fi
+fi
+lb config "${KOPTS[@]}" -a "$ARCH" --distribution trixie "${QEMU[@]}" --mirror-bootstrap "$BUILD_MIRROR" --mirror-chroot "$BUILD_MIRROR" --mirror-binary "$MIRROR" --security false --updates true --binary-images iso-hybrid --debian-installer none --apt-recommends false --apt-indices false --bootappend-live "boot=live components"
 mkdir -p config/package-lists config/includes.chroot/{etc/modules-load.d,etc/systemd/system/multi-user.target.wants,etc/network/interfaces.d,usr/local/sbin,root/.ssh} config/hooks/live
 tr ' ' '\n' < "$APT_BASE" > config/package-lists/custom.list.chroot
 cat "$PKGFILE" >> config/package-lists/custom.list.chroot
