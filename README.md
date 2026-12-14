@@ -1,23 +1,31 @@
-# PXE Fleet 管理控制台 0.8
+# PXE Fleet 管理控制台 0.9
 
-## 从 v0.7 升级
+## 从 v0.8 升级
 
 先提交编辑内容，等待构建及远程任务结束。服务重启会断开现有网页 SSH 会话。Windows PowerShell 执行
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.8.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.9.zip" geng@192.168.254.10:/home/geng/
 ssh geng@192.168.254.10
 ```
 
 PXE 虚拟机执行
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.8.zip -d /home/geng/PXE-Fleet-v0.8 &&
-sudo bash /home/geng/PXE-Fleet-v0.8/pxe-console/upgrade.sh &&
+unzip -o /home/geng/PXE-Fleet-v0.9.zip -d /home/geng/PXE-Fleet-v0.9 &&
+sudo bash /home/geng/PXE-Fleet-v0.9/pxe-console/upgrade.sh &&
 sudo systemctl is-active pxe-console
 ```
 
-升级后 Ctrl+F5。升级会备份程序及数据库并沿用 v0.7 的标准 iPXE 入口检查，无需重建镜像或重新编译内核。升级脚本会更新程序目录中的脚本，请先另存手工改动。Git bundle 不包含厂商 DEB。
+升级后 Ctrl+F5。升级会备份程序及数据库，手工改动请先另存。Git bundle 不包含厂商 DEB。
+
+## v0.9 硬件采集与验收
+
+1. 在镜像管理中新建一次完整构建，选择 Debian 默认内核即可，无需重新编译。保留适配目标架构的 StorCLI、smartmontools、dmidecode、ipmitool、ethtool、nvme-cli 等工具。发布并让测试机重新 PXE 启动。旧镜像仍可用，基于旧镜像增量构建会沿用旧 Agent。
+2. 设备管理查看扫描状态。Agent 启动即登记，每 3 秒心跳，完整采集结束约 5 分钟后再次扫描。时间以服务端收到新快照为准，断网延迟会影响它，心跳不会刷新这个时间。勾选在线新 Agent 设备可手动扫描，单次最多 100 台。详情中刷新查看新快照。
+3. 核对 RAID 页的控制器、槽位、磁盘组、虚拟盘和 Linux 设备。检查映射依据，未匹配时请核对厂商原始输出及 lsblk 的 WWN。不同固件和命令版本可能缺字段，采集诊断中可查看工具异常。受命令超时与上报大小限制，原始输出可能截断或省略。
+4. 勾选多台设备，按类别或全部导出 Excel、CSV、离线 HTML、JSON，或下载原始采集 ZIP。离线设备使用最近上报的数据。报告可能包含序列号和 BMC 网络信息，请限制访问。
+5. 用模拟数据运行 test_v09.py 验证接口、浏览器与导出，需要 Python Playwright、Chromium 和 openpyxl。厂商实机仍需单独验收。浏览器压缩使用本地 fflate，许可见 static/LICENSE-fflate。
 
 ## 使用与验证
 

@@ -132,7 +132,7 @@ function run(action) {
   if (action === "refresh") return refresh();
   if (action === "about")
     return modal(
-      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.8 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
+      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.9 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
     );
   if (action === "dock") return toggleDock();
   if (["build", "import"].includes(action)) {
@@ -399,6 +399,22 @@ async function checkPresence() {
   checking = true;
   try {
     const rows = await api("presence");
+    const stamp = $("scanStamp");
+    if (stamp && $("modal").open && rows[stamp.dataset.id]) {
+      const d = rows[stamp.dataset.id];
+      const scan_received = Number(stamp.dataset.stamp);
+      state.server_time = d.clock;
+      stamp.innerHTML =
+        scanLabel(d, {
+          scan_received,
+          agent_version: d.scan_state ? "0.9" : "",
+        }) +
+        (d.stamp && d.stamp !== scan_received ? "　有新结果，请刷新详情" : "");
+      $("rescanOne").disabled =
+        !d.scan_state ||
+        d.status !== "在线" ||
+        ["pending", "running"].includes(d.scan_state);
+    }
     for (const d of state.devices || []) {
       const r = rows[d.id];
       if (r && r.seen >= d.seen)

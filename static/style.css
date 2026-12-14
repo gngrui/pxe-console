@@ -863,3 +863,11 @@ nav details button{padding-left:19px;min-height:29px}
 .splitPatch b{background:#e6edf4;padding:7px 12px}
 .patch .splitPatch pre{margin:0;white-space:pre;overflow:auto;min-width:0;max-height:58vh;line-height:20px}
 .patch pre{max-height:62vh}
+.hw-tabs,.hw-export{flex-wrap:wrap;gap:5px}
+#scanStamp{display:inline-block;margin-left:12px;color:#425d73}
+.scan9{white-space:nowrap}
+.topo9{margin:14px 0;border:1px solid #bfcedb;background:#eef4fa;padding:10px 14px}
+.topo9 div{margin:7px 0 0 10px;padding:5px 10px;border-left:2px solid #79a1c6;background:white}
+#hwBody .tablewrap{overflow:auto;max-height:48vh}
+#hwBody th{position:sticky;top:0}
+#hwBody td{max-width:400px;overflow-wrap:anywhere}

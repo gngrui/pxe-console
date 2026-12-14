@@ -55,6 +55,7 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS images(id INTEGER PRIMARY KEY,arch TEXT,version TEXT,status TEXT,packages TEXT,created REAL,UNIQUE(arch,version));
     CREATE TABLE IF NOT EXISTS routes(arch TEXT PRIMARY KEY,version TEXT);
     CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY,ip TEXT,serial TEXT,seen REAL,inventory TEXT);
+    CREATE TABLE IF NOT EXISTS scans(device TEXT PRIMARY KEY,ticket TEXT,state TEXT,updated REAL);
     CREATE TABLE IF NOT EXISTS scripts(id INTEGER PRIMARY KEY,name TEXT,body TEXT,timeout INTEGER);
     CREATE TABLE IF NOT EXISTS workflows(id INTEGER PRIMARY KEY,name TEXT,steps TEXT);
     CREATE TABLE IF NOT EXISTS job_counter(id INTEGER PRIMARY KEY CHECK(id=1),last INTEGER);
@@ -396,6 +397,8 @@ class Handler(BaseHTTPRequestHandler):
                 return bridge.connect(self, CONF, DATA)
             if not post and path in (
                 "/",
+                "/hardware.js",
+                "/fflate.js",
                 "/fleet.js",
                 "/app.js",
                 "/style.css",
@@ -434,12 +437,61 @@ class Handler(BaseHTTPRequestHandler):
                 if n > 16 * 1024 * 1024:
                     return self.send({"error": "请求过大"}, 413)
                 b = json.loads(self.rfile.read(n) or b"{}")
+            if path == "/api/hardware" and post:
+                ids = b.get("ids")
+                if (
+                    not isinstance(ids, list)
+                    or not 1 <= len(ids) <= 100
+                    or not all(isinstance(x, str) for x in ids)
+                ):
+                    raise ValueError("每次请选择 1–100 台")
+                op = b.get("op", "read")
+                result = []
+                with db() as c:
+                    if op == "scan":
+                        c.execute("BEGIN IMMEDIATE")
+                    for key in dict.fromkeys(ids):
+                        r = c.execute(
+                            "SELECT d.*,s.state as scan_state FROM devices d LEFT JOIN scans s ON s.device=d.id WHERE d.id=?",
+                            (key,),
+                        ).fetchone()
+                        if not r:
+                            raise ValueError("设备已经删除，请刷新")
+                        row = dict(r)
+                        row.update(presence(r))
+                        if op == "scan":
+                            if (
+                                row["status"] != "在线"
+                                or json.loads(r["inventory"]).get("agent_version")
+                                != "0.9"
+                            ):
+                                raise ValueError(row["ip"] + " 需要在线的 v0.9 Agent")
+                            if row["scan_state"] not in ("running", "pending"):
+                                c.execute(
+                                    "INSERT OR REPLACE INTO scans VALUES(?,?,?,?)",
+                                    (
+                                        key,
+                                        secrets.token_hex(12),
+                                        "pending",
+                                        time.time(),
+                                    ),
+                                )
+                            result.append(key)
+                        else:
+                            result.append(row)
+                return self.send(result)
             if path == "/api/presence" and not post:
                 return self.send(
                     {
-                        d["id"]: {**presence(d), "seen": d["seen"]}
+                        d["id"]: {
+                            **presence(d),
+                            "seen": d["seen"],
+                            "scan_state": d["scan_state"],
+                            "stamp": d["stamp"],
+                            "clock": time.time(),
+                        }
                         for d in query(
-                            "SELECT id,seen,json_extract(inventory,'$.heartbeat_interval') AS interval FROM devices"
+                            "SELECT id,seen,json_extract(inventory,'$.heartbeat_interval') AS interval,json_extract(inventory,'$.scan_received') AS stamp,scans.state AS scan_state FROM devices LEFT JOIN scans ON scans.device=devices.id"
                         )
                     }
                 )
@@ -460,8 +512,36 @@ class Handler(BaseHTTPRequestHandler):
                         "jobs",
                     )
                 }
+                scan_states = {
+                    x["device"]: x["state"]
+                    for x in query("SELECT device,state FROM scans")
+                }
                 for device in snapshot["devices"]:
                     device.update(presence(device))
+                    device["scan_state"] = scan_states.get(device["id"])
+                    if q.get("compact") == ["1"]:
+                        inv = json.loads(device["inventory"])
+                        device["inventory"] = json.dumps(
+                            {
+                                k: inv[k]
+                                for k in (
+                                    "serial",
+                                    "uuid",
+                                    "model",
+                                    "vendor",
+                                    "arch",
+                                    "hostname",
+                                    "image",
+                                    "disks",
+                                    "agent_version",
+                                    "scan_received",
+                                    "issues",
+                                    "scan_seconds",
+                                    "release",
+                                )
+                                if k in inv
+                            }
+                        )
                 snapshot["server_time"] = time.time()
                 snapshot["bindings"] = query(
                     "SELECT DISTINCT owner,version FROM bindings"
@@ -742,6 +822,8 @@ class Handler(BaseHTTPRequestHandler):
                                 raise ValueError(
                                     "请先从以下功能移除此脚本：" + "、".join(refs)
                                 )
+                    if table == "devices":
+                        c.execute("DELETE FROM scans WHERE device=?", (row["id"],))
                     c.execute(f"DELETE FROM {table} WHERE id=?", (row["id"],))
                 return self.send({"ok": True})
             if path == "/api/workflow" and post:
@@ -927,7 +1009,24 @@ class Handler(BaseHTTPRequestHandler):
                                 step["body"] = wrap(
                                     step["body"], j["id"], d, stream["key"], idx
                                 )
-                return self.send({"device": d, "job": job})
+                    oldscan = c.execute(
+                        "SELECT ticket FROM scans WHERE device=?", (d,)
+                    ).fetchone()
+                    ticket = oldscan[0] if oldscan else ""
+                    if inv.get("agent_version") == "0.9":
+                        if ticket == b.get("scan_ack"):
+                            ticket = ""
+                        state = b.get("scan_state")
+                        if state not in ("running", "idle", "failed"):
+                            state = "idle"
+                        c.execute(
+                            "INSERT OR REPLACE INTO scans VALUES(?,?,?,?)",
+                            (d, ticket, "pending" if ticket else state, time.time()),
+                        )
+                    elif oldscan:
+                        c.execute("DELETE FROM scans WHERE device=?", (d,))
+                        ticket = ""
+                return self.send({"device": d, "job": job, "scan_ticket": ticket})
             if path == "/agent/result" and post:
                 with db() as c:
                     c.execute("BEGIN IMMEDIATE")

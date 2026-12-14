@@ -79,7 +79,7 @@ function notice(x) {
 async function refresh() {
   try {
     const auth = token,
-      next = await api("state");
+      next = await api("state?compact=1");
     if (auth !== token) return;
     state = next;
     for (const d of state.devices) d.received = performance.now();
@@ -191,7 +191,7 @@ function render() {
       ) +
       '</div><div class="panel"><div class="toolbar"><input id="search" placeholder="搜索 IP / SN / 型号" value="' +
       esc(search) +
-      '"><button id="all">全选当前</button><button id="none">清空选择</button><button data-assign>指定镜像</button><button id="dispatch" class="primary">下发任务（' +
+      '"><button id="all">全选当前</button><button id="none">清空选择</button><button data-rescan>重新扫描</button><button data-report>导出硬件</button><button data-assign>指定镜像</button><button id="dispatch" class="primary">下发任务（' +
       selected.size +
       "）</button></div>" +
       table(
@@ -226,7 +226,7 @@ function render() {
               state.bindings?.find((r) => r.owner === d.id)?.version ||
                 "跟随默认",
             ),
-            ageScan(i),
+            scanLabel(d, i),
             (i.disks?.blockdevices || []).filter((x) => x.type === "disk")
               .length,
             '<button data-detail="' +
@@ -859,7 +859,19 @@ function inventoryGroups(d) {
     },
     {
       name: "内存",
-      columns: ["插槽", "容量", "类型", "速率", "厂商", "序列号", "料号"],
+      columns: [
+        "插槽",
+        "容量",
+        "类型",
+        "速率",
+        "厂商",
+        "序列号",
+        "料号",
+        "Rank",
+        "额定速率",
+        "数据位宽",
+        "总位宽",
+      ],
       rows: mem.map((x) => [
         x.Locator,
         x.Size,
@@ -868,6 +880,10 @@ function inventoryGroups(d) {
         x.Manufacturer,
         x["Serial Number"],
         x["Part Number"],
+        x.Rank,
+        x.Speed,
+        x["Data Width"],
+        x["Total Width"],
       ]),
     },
     {
@@ -881,6 +897,10 @@ function inventoryGroups(d) {
         "驱动",
         "固件",
         "PCI 地址",
+        "驱动版本",
+        "双工",
+        "MTU",
+        "永久地址",
       ],
       rows: nics.map((n) => {
         let f = fields(commandText(n.driver_firmware)),
@@ -896,6 +916,12 @@ function inventoryGroups(d) {
           f.driver,
           f["firmware-version"],
           f["bus-info"],
+          f.version,
+          i.links?.[n.name]?.duplex,
+          i.links?.[n.name]?.mtu,
+          commandText(i.links?.[n.name]?.permanent)
+            .replace(/^Permanent address: /, "")
+            .trim(),
         ];
       }),
     },
@@ -913,26 +939,28 @@ function inventoryGroups(d) {
       rows: Object.entries(fields(commandText(i.bmc))),
     },
   ];
-  for (let [tool, r] of Object.entries(i.raid || {})) {
-    let data;
-    try {
-      data = JSON.parse(commandText(r));
-    } catch {
-      data = null;
-    }
-    let rows = [];
-    function walk(v, path) {
-      if (v === null || typeof v !== "object") {
-        rows.push([path, v]);
-        return;
+  if (typeof extraGroups !== "function")
+    for (let [tool, r] of Object.entries(i.raid || {})) {
+      let data;
+      try {
+        data = JSON.parse(commandText(r));
+      } catch {
+        data = null;
       }
-      for (let [k, x] of Object.entries(v))
-        walk(x, path ? path + " / " + k : k);
+      let rows = [];
+      function walk(v, path) {
+        if (v === null || typeof v !== "object") {
+          rows.push([path, v]);
+          return;
+        }
+        for (let [k, x] of Object.entries(v))
+          walk(x, path ? path + " / " + k : k);
+      }
+      if (data) walk(data, "");
+      else rows = Object.entries(fields(commandText(r)));
+      groups.push({ name: "RAID · " + tool, columns: ["参数", "值"], rows });
     }
-    if (data) walk(data, "");
-    else rows = Object.entries(fields(commandText(r)));
-    groups.push({ name: "RAID · " + tool, columns: ["参数", "值"], rows });
-  }
+  if (typeof extraGroups === "function") groups.push(...extraGroups(i));
   return groups;
 }
 function downloadFile(name, content, type) {
@@ -980,7 +1008,7 @@ function exportInventory(d, format) {
     "text/csv;charset=utf-8",
   );
 }
-function detail(d) {
+function displayHardware(d, active = "overview") {
   let i = obj(d.inventory),
     groups = inventoryGroups(d),
     mem = groups.find((g) => g.name === "内存"),
@@ -997,16 +1025,17 @@ function detail(d) {
       esc(d.serial) +
       "</p>" +
       badge(d) +
-      "　上次完整扫描 " +
-      ageScan(i) +
-      '</div><div class="hw-export"><button id="exportCsv">导出 CSV</button><button id="exportJson">导出 JSON</button></div></div><div class="cards">' +
+      '<span id="scanStamp">' +
+      scanLabel(d, i) +
+      "</span>" +
+      '</div><div class="hw-export"><button id="rescanOne">重新扫描</button><button id="reloadOne">刷新详情</button><button class="primary" id="reportOne">导出硬件</button></div></div><div class="cards">' +
       metric(
         "磁盘（OS 可见）",
         Array.isArray(i.disks?.blockdevices) ? disk.rows.length : "—",
       ) +
       metric("内存条（已识别）", mem.rows.length || "—") +
       metric("网卡（已识别）", nic.rows.length || "—") +
-      '</div><div class="hw-tabs" role="tablist"><button data-hwtab="overview" class="active">概览</button><button data-hwtab="disk">磁盘</button><button data-hwtab="memory">内存</button><button data-hwtab="net">网卡</button><button data-hwtab="firmware">BIOS / BMC</button><button data-hwtab="raid">RAID</button><button data-hwtab="raw">原始数据</button></div><div id="hwBody"></div>',
+      '</div><div class="hw-tabs" role="tablist"><button data-hwtab="overview" class="active">概览</button><button data-hwtab="disk">磁盘</button><button data-hwtab="memory">内存</button><button data-hwtab="net">网卡</button><button data-hwtab="firmware">BIOS / BMC</button><button data-hwtab="raid">RAID</button><button data-hwtab="pci">PCIe / 驱动</button><button data-hwtab="fw">固件汇总</button><button data-hwtab="diag">采集诊断</button><button data-hwtab="raw">原始数据</button></div><div id="hwBody"></div>',
     true,
   );
   const section = (g) =>
@@ -1035,11 +1064,14 @@ function detail(d) {
     "</section>";
   function show(t) {
     let names = {
-      overview: ["整机", "CPU"],
-      disk: ["磁盘"],
-      memory: ["内存"],
+      overview: ["整机", "运行环境", "CPU", "处理器插槽"],
+      disk: ["磁盘", "健康与扇区", "NVMe 控制器", "命名空间"],
+      memory: ["内存", "内存阵列"],
       net: ["网卡"],
-      firmware: ["BIOS 参数", "BMC"],
+      firmware: ["BIOS 参数", "BMC", "BMC 网络", "FRU", "传感器", "电源"],
+      pci: ["PCIe", "内核模块"],
+      fw: ["固件汇总"],
+      diag: ["采集诊断"],
     };
     let html =
       t === "raw"
@@ -1057,7 +1089,10 @@ function detail(d) {
           "</section>"
         : t === "raid"
           ? groups
-              .filter((g) => g.name.startsWith("RAID"))
+              .filter(
+                (g) =>
+                  g.name.startsWith("RAID") && !g.name.startsWith("RAID ·"),
+              )
               .map(section)
               .join("") ||
             '<p class="hw-muted">没有 RAID 厂商工具采集结果。硬件 RAID 的物理盘可能不会出现在 OS 磁盘列表。</p>'
@@ -1065,6 +1100,7 @@ function detail(d) {
               .filter((g) => names[t]?.includes(g.name))
               .map(section)
               .join("");
+    if (t === "raid") html = topology(i) + html;
     if (t === "disk")
       html +=
         '<p class="hw-muted">仅显示 TYPE=disk，排除 loop、光驱等；硬件 RAID 下可能为逻辑盘。物理盘信息请查看 RAID 页。</p>';
@@ -1080,7 +1116,16 @@ function detail(d) {
   document
     .querySelectorAll("[data-hwtab]")
     .forEach((b) => (b.onclick = () => show(b.dataset.hwtab)));
-  $("exportCsv").onclick = () => exportInventory(d, "csv");
-  $("exportJson").onclick = () => exportInventory(d, "json");
-  show("overview");
+  $("scanStamp").dataset.id = d.id;
+  $("scanStamp").dataset.stamp = i.scan_received || "";
+  $("reportOne").onclick = () => report([d]);
+  $("reloadOne").onclick = () =>
+    detail(d, document.querySelector("[data-hwtab].active")?.dataset.hwtab);
+  $("rescanOne").onclick = safe(async () => {
+    await requestScan([d.id]);
+    $("scanStamp").textContent = "  已请求扫描，完成后刷新详情";
+  });
+  $("rescanOne").disabled =
+    i.agent_version !== "0.9" || ["pending", "running"].includes(d.scan_state);
+  show(active);
 }
