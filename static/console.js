@@ -37,6 +37,14 @@ function updateStatus() {
     state.jobs.filter((j) => j.status === "queued").length;
 }
 function gotoPage(name) {
+  if ($("navFilter").value) {
+    $("navFilter").value = "";
+    $("navFilter").dispatchEvent(new Event("input"));
+  }
+  const section = document
+    .querySelector('nav [data-page="' + name + '"]')
+    ?.closest("details");
+  if (section) section.open = true;
   page = name;
   render();
 }
@@ -64,6 +72,11 @@ function bindRows() {
   });
 }
 function logout() {
+  if (
+    workspaces.kernel?.dirty?.() &&
+    !confirm("退出会丢失所有未提交编辑，继续？")
+  )
+    return;
   clearExtensions();
   for (const s of sessions) closeSession(s);
   sessionStorage.removeItem("pxe-token");
@@ -119,7 +132,7 @@ function run(action) {
   if (action === "refresh") return refresh();
   if (action === "about")
     return modal(
-      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.7 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
+      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.8 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
     );
   if (action === "dock") return toggleDock();
   if (["build", "import"].includes(action)) {
@@ -484,3 +497,30 @@ else login();
 setInterval(() => {
   if (token && !$("modal").open) refresh();
 }, 3000);
+
+for (const group of document.querySelectorAll("nav details")) {
+  const key = "pxe:nav:" + group.querySelector("summary").textContent;
+  group.open =
+    localStorage[key] !== "closed" ||
+    !!group.querySelector('[data-page="devices"]');
+  group.ontoggle = () => {
+    if (!$("navFilter").value)
+      localStorage[key] = group.open ? "open" : "closed";
+  };
+  for (const b of group.querySelectorAll("button")) b.title = b.textContent;
+}
+$("navFilter").oninput = () => {
+  const term = $("navFilter").value.trim().toLowerCase();
+  for (const g of document.querySelectorAll("nav details")) {
+    const key = "pxe:nav:" + g.querySelector("summary").textContent;
+    for (const b of g.querySelectorAll("button"))
+      b.hidden = !b.textContent.toLowerCase().includes(term);
+    g.hidden = !g.querySelector("button:not([hidden])");
+    g.open = term ? !g.hidden : localStorage[key] !== "closed";
+  }
+};
+const rail = document.querySelector("aside");
+rail.style.width = localStorage["pxe:width"] || "202px";
+new ResizeObserver(() => {
+  if (innerWidth > 760) localStorage["pxe:width"] = rail.offsetWidth + "px";
+}).observe(rail);

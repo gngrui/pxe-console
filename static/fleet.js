@@ -61,6 +61,7 @@ function assignment() {
   $("save").onclick = () =>
     action("fleet", { op: "bind", ids, version: $("routeVer").value });
 }
+const folded = new Set();
 function lineage() {
   const tree = state.images
     .filter((i) => !i.parent)
@@ -78,20 +79,75 @@ function lineage() {
     }
     p.children.push(i);
   }
-  const node = (
-    i,
-  ) => `<strong>${esc(i.version)}</strong> · ${esc(i.arch)} · ${i.kernel_id ? "K" + i.kernel_id : i.kind === "base" ? "官方内核 · 冻结" : "默认 / 外部"} · ${esc(i.status)}
- ${i.id ? `<button data-inspect="${i.id}">属性</button>` : ""}
- ${bases().some((x) => x.id === i.id) ? `<button data-derive="${i.id}">派生</button>` : ""}`;
-  $("content").innerHTML =
-    '<div class="panel family"><p>展开基础镜像查看派生版本。每个版本都可独立启动。</p>' +
-    tree
+  const node = (i, children) => {
+    const id = i.arch + "/" + i.version,
+      count = children?.length || 0;
+    const kind =
+      i.kind === "base"
+        ? "冻结基础"
+        : i.parent
+          ? "派生"
+          : i.kernel_id
+            ? "自编内核"
+            : "独立镜像";
+    const ready = i.status === "ready";
+    const label =
+      {
+        ready: "就绪",
+        queued: "排队",
+        building: "构建中",
+        failed: "失败",
+        blocked: "依赖失败",
+        canceled: "已取消",
+        interrupted: "已中断",
+      }[i.status] || i.status;
+    return `<div class="branch">
+      ${count ? `<button class="expander" aria-label="切换子版本" aria-expanded="${!folded.has(id)}" data-fold="${esc(id)}">${folded.has(id) ? "▸" : "▾"}</button>` : '<span class="leaf">◇</span>'}
+      <div><b>${esc(i.version)}</b><small>${kind} · ${esc(i.arch)} · ${i.kernel_id ? "K" + i.kernel_id : i.kind === "base" ? "Debian 官方内核" : "默认 / 外部"}${count ? " · " + count + " 个派生版本" : ""}</small></div>
+      <span class="pill ${ready ? "good" : ""}">${esc(label)}</span>
+      <div>${bases().some((x) => x.id === i.id) ? `<button data-derive="${i.id}">派生</button> ` : ""}${i.id ? `<button data-inspect="${i.id}">属性</button>` : ""}</div></div>`;
+  };
+  const html =
+    '<div class="panel family"><div class="toolbar"><strong>镜像谱系</strong>　' +
+    tree.length +
+    " 个来源 · " +
+    state.images.filter((i) => i.parent).length +
+    " 个派生版本</div>" +
+    (tree
       .map(
         (p) =>
-          `<details open><summary>${node(p)}</summary>${p.children.map((x) => `<div>${node(x)}</div>`).join("")}</details>`,
+          "<section>" +
+          node(p, p.children) +
+          (folded.has(p.arch + "/" + p.version)
+            ? ""
+            : p.children
+                .map((x) => '<div class="child">' + node(x) + "</div>")
+                .join("")) +
+          "</section>",
       )
-      .join("") +
+      .join("") || "<p>尚无镜像</p>") +
+    (bases().length
+      ? ""
+      : "<p>暂无可派生的基础镜像。请在「镜像管理 → 构建版本」选择「冻结基础镜像」。已有独立镜像保持不变。</p>") +
     "</div>";
+  if (
+    $("content").querySelector(".family")?.dataset.key !==
+    JSON.stringify([state.images, [...folded]])
+  ) {
+    $("content").innerHTML = html;
+    $("content").firstChild.dataset.key = JSON.stringify([
+      state.images,
+      [...folded],
+    ]);
+    document.querySelectorAll("[data-fold]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          const k = b.dataset.fold;
+          folded.has(k) ? folded.delete(k) : folded.add(k);
+          lineage();
+        }),
+    );
+  }
 }
 async function monitor(name) {
   const el = $("content");
@@ -103,7 +159,14 @@ async function monitor(name) {
   if (name === "storage") {
     if (panel.dataset.loaded) return;
     panel.dataset.loaded = "yes";
-    const data = await fleet("storage");
+    let data;
+    try {
+      data = await fleet("storage");
+    } catch (err) {
+      panel.innerHTML =
+        "<button data-reload>重新统计</button> " + esc(err.message);
+      return;
+    }
     const size = (n) => (n == null ? "—" : (n / 2 ** 30).toFixed(2) + " GiB");
     panel.innerHTML =
       '<div class="toolbar"><button data-reload>重新统计</button> 同一分区的剩余空间不可累加</div>' +
@@ -112,12 +175,14 @@ async function monitor(name) {
         data.rows.map(([n, p, s, f]) => tr([n, esc(p), size(s), size(f)])),
       ) +
       "<h3>构建工作目录</h3><p>成功后自动清理，异常退出或挂载未释放时保留。</p>" +
-      data.work
-        .map(
-          (n) =>
-            `<p>${esc(n)} <button data-clean="${esc(n)}">清理</button></p>`,
-        )
-        .join("");
+      (data.work.length
+        ? table(
+            ["工作目录", "操作"],
+            data.work.map((n) =>
+              tr([esc(n), `<button data-clean="${esc(n)}">清理</button>`]),
+            ),
+          )
+        : "<p>没有待清理的工作目录。</p>");
     return;
   }
   const ks = await fleet("tasks");

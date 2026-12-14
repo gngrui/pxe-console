@@ -1,6 +1,35 @@
-# PXE Fleet 管理控制台 0.7
+# PXE Fleet 管理控制台 0.8
 
-当前升级及测试步骤见 [v0.7 验证指南](docs/v0.7.md)。以下为历史版本说明，冲突处以新指南为准。
+## 从 v0.7 升级
+
+先提交编辑内容，等待构建及远程任务结束。服务重启会断开现有网页 SSH 会话。Windows PowerShell 执行
+
+```powershell
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.8.zip" geng@192.168.254.10:/home/geng/
+ssh geng@192.168.254.10
+```
+
+PXE 虚拟机执行
+
+```bash
+unzip -o /home/geng/PXE-Fleet-v0.8.zip -d /home/geng/PXE-Fleet-v0.8 &&
+sudo bash /home/geng/PXE-Fleet-v0.8/pxe-console/upgrade.sh &&
+sudo systemctl is-active pxe-console
+```
+
+升级后 Ctrl+F5。升级会备份程序及数据库并沿用 v0.7 的标准 iPXE 入口检查，无需重建镜像或重新编译内核。升级脚本会更新程序目录中的脚本，请先另存手工改动。Git bundle 不包含厂商 DEB。
+
+## 使用与验证
+
+- 派生关系仅对存在子节点的版本显示箭头。历史镜像没有来源记录时独立显示，定时刷新保留折叠状态。
+- 存储统计与工作目录统一留白。清理仍为逐目录手动确认。
+- 资源管理器按功能分组。支持筛选、折叠、拖动右下角调宽，分组与宽度偏好保存在浏览器。
+- 在内核管理同时打开多个文件，切换标签保留编辑、选区、滚动和撤销历史。圆点代表尚未提交。关闭标签、退出和刷新时注意未提交内容，草稿不会跨刷新保存。
+- Ctrl+S 提交当前文件，Ctrl+Shift+S 选择多个文件合并为一个 Git 快照。提交后可打开编译窗口，仍需确认编译配置。每批最多 64 个文件，每个文件 2 MiB，整个请求上限 16 MiB。Git HEAD 变化会拒绝过期提交。
+- Ctrl+P 查文件、Ctrl+Shift+F 搜索已提交源码，输入后回车。Ctrl+F / Ctrl+H 打开查找替换面板，Ctrl+G 跳行。符号列表使用当前文件的 C/C++ 语法树，复杂预处理宏可能无法识别。最近与收藏按浏览器保存文件路径。
+- 查看差异支持统一或左右并排、全部文件或当前文件。比较的是选中历史快照与当前 Git 快照，最多展示 2 MiB。恢复文件和恢复全部前先处理未提交修改。
+- 其余镜像和分发功能见 [v0.7 验证指南](docs/v0.7.md)。以下为历史版本说明，升级请以上述 v0.8 命令为准。
+
 面向隔离的硬件实验网。Python 3 + python3-websockets + SQLite + 原生 HTML/CSS/JS；管理端需要 root（运行 live-build），无 Node/npm 或 Python pip 运行依赖。现有 DHCP/TFTP/Nginx 不需重建。
 
 ## v0.6 · 内核管理与软件包管理

@@ -285,15 +285,16 @@ async function kernelPage(root) {
     path = "",
     editor,
     head = "",
-    dirty = false,
+    saving = false,
     timer,
     disposed = false,
     expanded = new Set([""]),
     onlyChanged = false;
   const el = (q) => root.querySelector(q);
-  const guard = () => !dirty || confirm("当前文件有未保存内容，放弃修改？");
+  const tabs = new Map(),
+    dirty = () => [...tabs.values()].some((t) => t.dirty);
   const before = (e) => {
-    if (dirty) {
+    if (dirty()) {
       e.preventDefault();
       e.returnValue = "";
     }
@@ -303,7 +304,7 @@ async function kernelPage(root) {
     disposed = true;
     clearTimeout(timer);
     window.removeEventListener("beforeunload", before);
-    editor?.destroy();
+    for (const t of tabs.values()) t.editor.destroy();
   };
   async function load() {
     info = await call("status");
@@ -361,26 +362,136 @@ async function kernelPage(root) {
       return;
     }
     root.innerHTML =
-      '<div class="toolbar kernelbar"><strong></strong><button class="save primary">保存快照</button><button class="compile">编译</button><button class="find">查找</button><button class="go">跳行</button><button class="diff">查看差异</button><select class="history"></select><button class="one">恢复文件</button><button class="all danger">恢复全部</button></div><div class="panes"><div class="explorer"><div class="lookup"><input placeholder="文件名或代码" value="sd.c"><button class="names">文件</button><button class="code">代码</button></div><div class="toolbar"><button class="tree">目录树</button><button class="changed"></button></div><div class="files"></div></div><div class="source"><div class="filename">选择左侧文件，或搜索 sd_probe</div><div class="cmHost"></div></div></div>';
+      '<div class="toolbar kernelbar"><strong></strong><button class="save primary">保存快照</button><button class="commit">多文件提交</button><button class="compile">编译</button><button class="find">查找</button><button class="go">跳行</button><button class="diff">查看差异</button><select class="history"></select><button class="one">恢复文件</button><button class="all danger">恢复全部</button></div><div class="panes"><div class="explorer"><div class="lookup"><input placeholder="文件名或代码" value="sd.c"><button class="names">文件</button><button class="code">代码</button></div><div class="toolbar"><button class="tree">目录树</button><button class="changed"></button></div><div class="toolbar"><button class="recent">最近与收藏</button><button class="symbols">符号</button><button class="star"></button></div><div class="files"></div></div><div class="source"><div class="docTabs"></div><div class="filename">选择左侧文件，或搜索 sd_probe</div><div class="cmHost"></div></div></div>';
+    const recentKey = "pxe-recent",
+      starKey = "pxe-stars";
+    const items = (k) => JSON.parse(localStorage.getItem(k) || "[]");
     function title() {
-      el(".filename").textContent = path + (dirty ? " * 未保存" : "");
-      el(".save").disabled = !dirty;
-      el(".one").disabled = el(".find").disabled = el(".go").disabled = !path;
+      el(".filename").textContent = path
+        ? path + (tabs.get(path)?.dirty ? "  ·  未提交" : "")
+        : "从左侧打开源码文件";
+      el(".save").disabled = !tabs.get(path)?.dirty || saving;
+      el(".commit").disabled = !dirty() || saving;
+      el(".one").disabled =
+        el(".symbols").disabled =
+        el(".star").disabled =
+        el(".find").disabled =
+        el(".go").disabled =
+          !path;
+      el(".star").textContent = items(starKey).includes(path)
+        ? "★ 已收藏"
+        : "☆ 收藏";
+      for (const [name, t] of tabs) {
+        t.tab.classList.toggle("chosen", name === path);
+        t.tab.firstChild.textContent =
+          (t.dirty ? "● " : "") + name.split("/").pop();
+      }
     }
-    async function open(name, line) {
-      if (!guard()) return;
-      const data = await call("read", { path: name });
-      editor?.destroy();
+    function activate(name, line) {
+      if (!tabs.has(name)) return;
       path = name;
-      dirty = false;
-      head = data.head;
-      editor = openCode(el(".cmHost"), data.text, () => {
-        dirty = true;
-        title();
-      });
+      for (const [n, t] of tabs) t.host.hidden = n !== name;
+      const t = tabs.get(name);
+      editor = t.editor;
+      t.tab.scrollIntoView({ block: "nearest", inline: "nearest" });
       title();
       if (line) editor.jump(line);
+      else t.host.querySelector(".cm-content")?.focus({ preventScroll: true });
     }
+    function closeTab(name, force = false) {
+      const t = tabs.get(name);
+      if (
+        !t ||
+        (!force &&
+          (saving || (t.dirty && !confirm("放弃 " + name + " 的未提交修改？"))))
+      )
+        return;
+      t.editor.destroy();
+      t.host.remove();
+      t.tab.remove();
+      tabs.delete(name);
+      if (path === name) {
+        path = "";
+        editor = null;
+        if (tabs.size) activate([...tabs.keys()].at(-1));
+        else head = "";
+      }
+      title();
+    }
+    async function open(name, line) {
+      if (tabs.has(name)) return activate(name, line);
+      const data = await call("read", { path: name });
+      if (disposed) return;
+      if (tabs.has(name)) return activate(name, line);
+      if (head && head !== data.head)
+        throw Error("源码快照已更新，请备份修改后关闭旧标签再打开");
+      head = data.head;
+      const tab = document.createElement("div"),
+        host = document.createElement("div");
+      host.className = "docHost";
+      tab.title = name;
+      const exit = button("×", () => closeTab(name));
+      exit.title = "关闭 " + name;
+      tab.append(
+        button("", () => activate(name)),
+        exit,
+      );
+      el(".docTabs").append(tab);
+      el(".cmHost").append(host);
+      const t = { host, tab, base: data.text, dirty: false };
+      tabs.set(name, t);
+      t.editor = openCode(host, data.text, () => {
+        t.dirty = t.editor.value() !== t.base;
+        title();
+      });
+      localStorage[recentKey] = JSON.stringify(
+        [name, ...items(recentKey).filter((v) => v !== name)].slice(0, 20),
+      );
+      activate(name, line);
+    }
+    el(".symbols").onclick = () => {
+      ++epoch;
+      const list = el(".files"),
+        name = path;
+      list.replaceChildren();
+      const input = document.createElement("input");
+      input.placeholder = "筛选函数与结构体";
+      input.style.cssText = "margin:8px;width:calc(100% - 16px)";
+      const hits = document.createElement("div");
+      list.append(input, hits);
+      const symbols = editor.symbols();
+      input.oninput = () => {
+        const matches = symbols.filter((x) =>
+          x.name.toLowerCase().includes(input.value.toLowerCase()),
+        );
+        hits.textContent = matches.length ? "" : "未解析到匹配的符号";
+        for (const x of matches)
+          hits.append(
+            button(x.name + " · " + x.line, () => open(name, x.line)),
+          );
+      };
+      input.oninput();
+      input.focus();
+    };
+    el(".star").onclick = () => {
+      let list = items(starKey);
+      localStorage[starKey] = JSON.stringify(
+        list.includes(path) ? list.filter((n) => n !== path) : [path, ...list],
+      );
+      title();
+    };
+    el(".recent").onclick = () => {
+      ++epoch;
+      const list = el(".files");
+      list.replaceChildren();
+      for (const k of [starKey, recentKey]) {
+        const h = document.createElement("h3");
+        h.textContent = k === starKey ? "收藏" : "最近打开";
+        list.append(h);
+        for (const name of items(k))
+          list.append(button(name, () => open(name)));
+      }
+    };
     function button(label, click, depth = 0) {
       const b = document.createElement("button");
       b.textContent = label;
@@ -465,27 +576,92 @@ async function kernelPage(root) {
           .join("");
       title();
     }
-    const save = safe(async () => {
-      if (!dirty) return;
-      const message = prompt("快照说明", "修改 " + path);
-      if (message === null) return;
-      const text = editor.value(),
-        name = path;
-      const result = await call("save", { path: name, text, message, head });
-      if (name === path) {
+    async function commit(names, message, compile = false) {
+      if (saving || !names.length) return;
+      const files = names.map((n) => ({
+        path: n,
+        text: tabs.get(n).editor.value(),
+      }));
+      saving = true;
+      title();
+      try {
+        const result = await call("save-many", { files, message, head });
+        if (disposed) return;
         head = result.head;
-        dirty = editor.value() !== text;
+        for (const f of files) {
+          const t = tabs.get(f.path);
+          t.base = f.text;
+          t.dirty = t.editor.value() !== t.base;
+        }
+        info = await call("status");
+        sync();
+        await tree();
+        if (compile) {
+          if (dirty())
+            throw Error("已提交所选文件。请先处理其他未提交内容再编译");
+          if (info.history[0][0] !== head)
+            throw Error("快照已变化，请在编译页选择刚提交的版本");
+          await compileForm();
+        }
+      } finally {
+        saving = false;
+        if (!disposed) title();
       }
-      info = await call("status");
-      sync();
-      await tree();
+    }
+    const save = safe(async () => {
+      if (!tabs.get(path)?.dirty) return;
+      const message = prompt("快照说明", "修改 " + path);
+      if (message !== null) await commit([path], message);
     });
-    root.onkeydown = (e) => {
-      if (e.ctrlKey && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        save();
-      }
-    };
+    function selectCommit() {
+      const names = [...tabs].filter(([, t]) => t.dirty).map(([n]) => n);
+      if (!names.length || saving) return;
+      modal(
+        "<h2>提交源码快照</h2><p>所选文件将合并为一个 Git 提交。</p>" +
+          names
+            .map(
+              (n, i) =>
+                `<label class="pickFile"><input type="checkbox" data-pick="${i}" checked> ${esc(n)}</label>`,
+            )
+            .join("") +
+          '<label>提交说明</label><input id="message8" maxlength="140"><label><input id="compile8" type="checkbox"> 提交后打开编译窗口</label><button class="primary" id="save">提交</button>',
+      );
+      $("save").onclick = safe(async () => {
+        const chosen = [
+          ...document.querySelectorAll("[data-pick]:checked"),
+        ].map((b) => names[b.dataset.pick]);
+        if (!chosen.length) throw Error("请至少选择一个文件");
+        if ($("compile8").checked && chosen.length !== names.length)
+          throw Error("编译前请选中全部修改");
+        $("modal").close();
+        await commit(chosen, $("message8").value, $("compile8").checked);
+      });
+    }
+    root.addEventListener(
+      "keydown",
+      (e) => {
+        if (!(e.ctrlKey || e.metaKey)) return;
+        const key = e.key.toLowerCase();
+        let run;
+        if (key === "s") run = e.shiftKey ? selectCommit : save;
+        if (key === "p" || (key === "f" && e.shiftKey))
+          run = () => {
+            el(".lookup input").focus();
+            el(".lookup input").select();
+            el(".lookup input").dataset.code = key === "f" ? "1" : "";
+          };
+        if (editor && key === "g") run = () => editor.go();
+        if (editor && (key === "h" || (key === "f" && !e.shiftKey)))
+          run = () => editor.search();
+        if (run) {
+          e.preventDefault();
+          e.stopPropagation();
+          run();
+        }
+      },
+      true,
+    );
+    el(".commit").onclick = selectCommit;
     el(".save").onclick = save;
     el(".tree").onclick = safe(() => {
       onlyChanged = false;
@@ -500,39 +676,115 @@ async function kernelPage(root) {
     el(".names").onclick = safe(() => search(false));
     el(".code").onclick = safe(() => search(true));
     el(".lookup input").onkeydown = (e) => {
-      if (e.key === "Enter") el(".names").click();
+      if (e.key === "Enter") {
+        el(e.target.dataset.code ? ".code" : ".names").click();
+        delete e.target.dataset.code;
+      }
     };
-    el(".diff").onclick = safe(async () => {
-      if (dirty) throw Error("请先保存快照再比较");
-      const data = await call("diff", { rev: el(".history").value });
+    function splitDiff(data) {
+      let left = [],
+        right = [],
+        minus = [],
+        plus = [];
+      function flush() {
+        for (let i = 0; i < Math.max(minus.length, plus.length); i++) {
+          left.push(minus[i] ?? " ");
+          right.push(plus[i] ?? " ");
+        }
+        minus = [];
+        plus = [];
+      }
+      for (const l of data.split("\n")) {
+        if (l.startsWith("diff --git ") || l.startsWith("@@")) flush();
+        if (l.startsWith("-")) minus.push(l);
+        else if (l.startsWith("+")) plus.push(l);
+        else {
+          flush();
+          left.push(l);
+          right.push(l);
+        }
+      }
+      flush();
+      const pane = (lines) =>
+        "<pre>" +
+        lines
+          .map(
+            (l) =>
+              '<span class="' +
+              (l.startsWith("+") ? "plus" : l.startsWith("-") ? "minus" : "") +
+              '">' +
+              esc(l) +
+              "</span>",
+          )
+          .join("\n") +
+        "</pre>";
+      return (
+        '<div class="splitPatch"><b>所选历史版本</b><b>当前快照</b>' +
+        pane(left) +
+        pane(right) +
+        "</div>"
+      );
+    }
+    async function compare(file) {
+      if (dirty()) throw Error("请先提交修改再比较 Git 快照");
+      const data = await call("diff", {
+        rev: el(".history").value,
+        path: file,
+      });
       modal(
-        '<h2>所选版本 → 当前快照 · 全部文件</h2><pre class="patch">' +
-          data.text
-            .split("\n")
-            .map(
-              (line) =>
-                '<span class="' +
-                (line.startsWith("+")
-                  ? "plus"
-                  : line.startsWith("-")
-                    ? "minus"
-                    : "") +
-                '">' +
-                esc(line) +
-                "</span>",
-            )
-            .join("\n") +
-          (data.truncated ? "\n差异超过 2 MiB，已截断" : "") +
-          "</pre>" +
-          (data.text ? "" : "<p>没有差异</p>"),
+        "<h2>版本差异 · " +
+          esc(file || "全部文件") +
+          '</h2><div class="toolbar"><button id="unified">统一视图</button><button id="side">左右对比</button><button id="scope">' +
+          (file ? "所有文件" : "仅当前文件") +
+          '</button></div><div class="patch"></div>' +
+          (data.truncated ? "<p>内容超过 2 MiB，显示部分差异。</p>" : ""),
         true,
       );
-    });
+      const patch = document.querySelector(".patch");
+      $("scope").disabled = !path;
+      $("scope").onclick = safe(() => compare(file ? "" : path));
+      $("unified").onclick = () =>
+        (patch.innerHTML = data.text
+          ? "<pre>" +
+            data.text
+              .split("\n")
+              .map(
+                (l) =>
+                  '<span class="' +
+                  (l.startsWith("+")
+                    ? "plus"
+                    : l.startsWith("-")
+                      ? "minus"
+                      : "") +
+                  '">' +
+                  esc(l) +
+                  "</span>",
+              )
+              .join("\n") +
+            "</pre>"
+          : "<p>没有差异</p>");
+      $("side").disabled = !data.text;
+      $("side").onclick = () => {
+        patch.innerHTML = splitDiff(data.text);
+        const [a, b] = patch.querySelectorAll("pre");
+        for (const [x, y] of [
+          [a, b],
+          [b, a],
+        ])
+          x.onscroll = () => {
+            if (y.scrollTop !== x.scrollTop) y.scrollTop = x.scrollTop;
+          };
+      };
+      $("unified").click();
+    }
+    el(".diff").onclick = safe(() => compare(""));
     function restore(all) {
       return safe(async () => {
         const h = el(".history");
         if (
-          !guard() ||
+          (saving || dirty()
+            ? (alert("恢复前请先提交修改，或关闭未保存的标签"), true)
+            : false) ||
           !confirm(
             "确认将 " +
               (all ? "所有源码" : path) +
@@ -542,20 +794,32 @@ async function kernelPage(root) {
           )
         )
           return;
-        await call("restore", {
-          rev: h.value,
-          head: head || info.history[0][0],
-          path: all ? "" : path,
-        });
-        dirty = false;
-        info = await call("status");
-        sync();
-        await tree();
-        if (path) await open(path);
+        const restorePath = path;
+        saving = true;
+        root.inert = true;
+        try {
+          const restored = await call("restore", {
+            rev: h.value,
+            head: head || info.history[0][0],
+            path: all ? "" : path,
+          });
+          if (all) {
+            for (const n of [...tabs.keys()]) closeTab(n, true);
+          } else closeTab(restorePath, true);
+          head = restored.head;
+          info = await call("status");
+          sync();
+          await tree();
+          if (restorePath) await open(restorePath);
+        } finally {
+          saving = false;
+          root.inert = false;
+          title();
+        }
       });
     }
     root.openFile = open;
-    root.dirty = () => dirty;
+    root.dirty = dirty;
     el(".compile").onclick = safe(compileForm);
     el(".one").onclick = restore(false);
     el(".all").onclick = restore(true);

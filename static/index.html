@@ -26,19 +26,7 @@
     <div id="workspace">
       <aside>
         <h2>资源管理器</h2>
-        <nav>
-          <button data-page="devices" data-icon="server">设备管理</button>
-          <button data-page="images" data-icon="disc">镜像管理</button>
-          <button data-page="catalog" data-icon="import">软件包管理</button>
-          <button data-page="kernel" data-icon="chip">内核管理</button>
-          <button data-page="builds" data-icon="run">内核编译</button>
-          <button data-page="scripts" data-icon="code">脚本库</button>
-          <button data-page="workflows" data-icon="run">功能编排</button>
-          <button data-page="jobs" data-icon="list">执行记录</button>
-          <button data-page="tree" data-icon="disc">派生关系</button>
-          <button data-page="tasks" data-icon="list">构建任务</button>
-          <button data-page="storage" data-icon="dock">存储管理</button>
-        </nav>
+        <input id="navFilter" placeholder="查找功能" aria-label="查找功能"><nav><details open><summary>设备与运维</summary>          <button data-page="devices" data-icon="server">设备管理</button>          <button data-page="scripts" data-icon="code">脚本库</button>          <button data-page="workflows" data-icon="run">功能编排</button>          <button data-page="jobs" data-icon="list">执行记录</button></details><details open><summary>镜像与分发</summary>          <button data-page="images" data-icon="disc">镜像管理</button>          <button data-page="tree" data-icon="disc">派生关系</button>          <button data-page="catalog" data-icon="import">软件包管理</button></details><details open><summary>内核开发</summary>          <button data-page="kernel" data-icon="chip">内核管理</button>          <button data-page="builds" data-icon="run">内核编译</button></details><details open><summary>系统管理</summary>          <button data-page="tasks" data-icon="list">构建任务</button>          <button data-page="storage" data-icon="dock">存储管理</button></details></nav>
       </aside>
       <main>
         <h1 id="title">设备管理</h1>
@@ -57,7 +45,7 @@
     </section>
     <footer>
       <span id="connection">未连接</span><span id="counts"></span><button id="toggle">终端 0</button
-      ><span>PXE Fleet 0.7</span>
+      ><span>PXE Fleet 0.8</span>
     </footer>
     <div id="popup" hidden></div>
     <dialog id="modal">

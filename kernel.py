@@ -351,18 +351,46 @@ class Kernel:
                 )
             if b.get("head") != head:
                 raise ValueError("工作区已发生变化，请先备份编辑内容并重新打开")
-            if op == "save":
-                p = self.file(path)
-                data = b["text"].encode()
-                if len(data) > LIMIT or b"\0" in data:
-                    raise ValueError("无效文本或超过 2 MiB")
-                if p.read_bytes() == data:
+            if op in ("save", "save-many"):
+                files = [b] if op == "save" else b["files"]
+                if not isinstance(files, list) or not 1 <= len(files) <= 64:
+                    raise ValueError("请选择 1–64 个文件")
+                changes = {}
+                for f in files:
+                    p = self.file(f["path"])
+                    data = f["text"].encode()
+                    if len(data) > LIMIT or b"\0" in data or p in changes:
+                        raise ValueError("文件重复、无效或超过 2 MiB")
+                    if p.read_bytes() != data:
+                        changes[p] = data
+                if not changes:
                     return dict(head=head)
-                message = b.get("message", "").strip()[:140] or "修改 " + path
-                with tempfile.NamedTemporaryFile(dir=p.parent, delete=False) as tmp:
-                    tmp.write(data)
-                os.chmod(tmp.name, p.stat().st_mode & 0o777)
-                os.replace(tmp.name, p)
+                if self.git("status", "--porcelain", "-uno"):
+                    raise ValueError("Git 工作区有外部修改，请先核对")
+                message = (
+                    b.get("message", "").strip()[:140] or "修改 " + files[0]["path"]
+                )
+                paths = [str(p.relative_to(self.root)) for p in changes]
+                try:
+                    for p, data in changes.items():
+                        with tempfile.NamedTemporaryFile(
+                            dir=p.parent, delete=False
+                        ) as tmp:
+                            tmp.write(data)
+                        os.chmod(tmp.name, p.stat().st_mode & 0o777)
+                        os.replace(tmp.name, p)
+                    self.git("commit", "-q", "--only", "-m", message, "--", *paths)
+                except Exception:
+                    self.git(
+                        "restore",
+                        "--source=HEAD",
+                        "--staged",
+                        "--worktree",
+                        "--",
+                        *paths,
+                    )
+                    raise
+                return dict(head=self.git("rev-parse", "HEAD").decode().strip())
             elif op == "restore":
                 if path:
                     self.file(path)
