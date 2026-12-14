@@ -49,10 +49,17 @@ for deb in "${DEBS[@]}"; do
         if [[ "${pkg,,}" == storcli2* ]]; then storcli2_found=1; else storcli_found=1; fi
     fi
     printf '%s\n' "$pkg" >> local-packages.txt
-    cp -v "$deb" config/packages.chroot/
+    # Frozen inputs are named <package>.deb. Stage conventional DEB names
+    # and request each package explicitly, independently of lb filename parsing.
+    ver=$(dpkg-deb -f "$deb" Version)
+    [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]*$ && "$ver" =~ ^[0-9A-Za-z.+:~-]+$ ]] || exit 2
+    install -m 0644 "$deb" "config/packages.chroot/${pkg}_${ver#*:}_${debarch}.deb"
+    printf 'Local DEB: %s %s (%s)\n' "$pkg" "$ver" "$debarch"
 done
 (( storcli_found && storcli2_found )) || { echo "错误：缺少 $ARCH 的 StorCLI 或 StorCLI2 DEB"; exit 1; }
 shopt -u nullglob
+printf '\n' >> config/package-lists/custom.list.chroot
+cat local-packages.txt >> config/package-lists/custom.list.chroot
 printf 'ipmi_devintf\nipmi_si\n' > config/includes.chroot/etc/modules-load.d/ipmi.conf
 # systemd-networkd matches all physical Ethernet interfaces, including eth* and en*.
 mkdir -p config/includes.chroot/etc/systemd/network
@@ -81,15 +88,21 @@ mkdir -p /etc/ssh/sshd_config.d
 printf 'PermitRootLogin yes\nPasswordAuthentication yes\n' > /etc/ssh/sshd_config.d/00-pxe.conf
 # Vendor packages may install under /opt, outside PATH.
 mkdir -p /usr/local/bin
-found=0
+legacy=0
+modern=0
 for cli in storcli64 storcli storcli2; do
     path=$(find /opt /usr -type f -name "$cli" -executable -print -quit)
     if [ -n "$path" ]; then
-        found=1
+        if [ "$cli" = storcli2 ]; then modern=1; else legacy=1; fi
+        echo "PXE: $cli -> $path"
         if [ "$path" != "/usr/local/bin/$cli" ]; then ln -sf "$path" "/usr/local/bin/$cli"; fi
     fi
 done
-test "$found" = 1 || { echo "StorCLI executable missing"; exit 1; }
+if [ "$legacy" != 1 ] || [ "$modern" != 1 ]; then
+    echo "StorCLI executable missing (classic=$legacy, storcli2=$modern)"
+    dpkg-query -l 'storcli*' || true
+    exit 1
+fi
 command -v python3
 command -v ipmitool
 systemctl enable ssh systemd-networkd pxe-agent
