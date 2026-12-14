@@ -62,6 +62,8 @@ def test(d):
         p.press("#key", "Enter")
         p.click("[data-page=tree]")
         p.wait_for_selector(".child")
+        assert p.locator(".family section").first.evaluate("s => getComputedStyle(s).margin === '8px 10px'")
+        assert p.locator("[data-page=tree] path").get_attribute("d") != p.locator("[data-page=images] path").get_attribute("d")
         assert p.locator("[data-fold]").count() == 1
         shot("tree")
         p.click("[data-fold]")

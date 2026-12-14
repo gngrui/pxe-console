@@ -836,7 +836,7 @@ nav details button{padding-left:19px;min-height:29px}
 .fleetview h3{margin:10px 9px 4px}
 .fleetview p,.family p{margin:0;padding:6px 9px;color:#526578;line-height:1.65}
 .fleetview .tablewrap:last-child td:last-child:has(button[data-clean]){width:90px}
-.family section{margin-top:0}
+.family section{margin:8px 10px}
 .family .branch{display:grid;grid-template-columns:28px minmax(155px,1fr) auto 122px;align-items:center;border:1px solid #bdcad7;background:#f1f6fb;padding:10px 12px;gap:8px;min-width:435px}
 .family .branch button{margin:0}
 .branch div:last-child{text-align:right}
