@@ -21,8 +21,11 @@ function extensionPage(name) {
     root = workspaces[name] = document.createElement("section");
     root.className = "work";
     $("content").replaceChildren(root);
-    safe(name === "kernel" ? kernelPage : catalogPage)(root);
-  } else $("content").replaceChildren(root);
+    root.ready = safe({ kernel: kernelPage, builds: buildPage, catalog: catalogPage }[name])(root);
+  } else {
+    $("content").replaceChildren(root);
+    root.load?.();
+  }
 }
 const archSelect = '<select class="target"><option>amd64</option><option>arm64</option></select>';
 async function catalogPage(root) {
@@ -132,10 +135,10 @@ async function catalogPage(root) {
   });
   await draw();
 }
-async function image(importing) {
-  let cfg;
+async function image(importing, chosen = 0) {
+  let cfg, kernels;
   try {
-    if (!importing) cfg = await api("package-config");
+    if (!importing) [cfg, kernels] = await Promise.all([api("package-config"), compilation("list")]);
   } catch (e) {
     return alert(e.message);
   }
@@ -144,15 +147,34 @@ async function image(importing) {
       (importing ? "导入已有版本" : "构建镜像版本") +
       '</h2><div class="formRow">架构 ' +
       archSelect.replace('class="target"', 'id="arch"') +
-      ' 版本号 <input id="ver" placeholder="例如 v0.5"></div>' +
+      ' 版本号 <input id="ver" placeholder="例如 v0.6"></div>' +
       (importing
         ? "<p>请先将三件套放在对应架构的 versions/版本号/ 目录。</p>"
-        : '<div id="choices"></div><label>本次追加 APT 包（空格或换行分隔）</label><textarea id="packages" placeholder="fio htop sysstat"></textarea>') +
+        : '<label>内核版本</label><select id="kversion"></select><div id="choices"></div><label>本次追加 APT 包（空格或换行分隔）</label><textarea id="packages" placeholder="fio htop sysstat"></textarea>') +
       '<button class="primary" id="save">确认</button>',
     !importing,
   );
   function update() {
     const a = $("arch").value;
+    $("kversion").innerHTML =
+      '<option value="">Debian 默认内核</option>' +
+      (a === "amd64"
+        ? kernels.rows
+            .filter((k) => k.status === "ready")
+            .map(
+              (k) =>
+                '<option value="' +
+                k.id +
+                '" ' +
+                (k.id === chosen ? "selected" : "") +
+                ">K" +
+                k.id +
+                " · " +
+                esc(k.name + " · " + k.release) +
+                "</option>",
+            )
+            .join("")
+        : "");
     $("choices").innerHTML = ["apt", "local"]
       .map(
         (source) =>
@@ -193,6 +215,7 @@ async function image(importing) {
           (x) => x.value,
         );
       body.packages = $("packages").value;
+      body.kernel_id = Number($("kversion").value) || null;
     }
     action(importing ? "import" : "build", body);
   };
@@ -275,7 +298,7 @@ async function kernelPage(root) {
       return;
     }
     root.innerHTML =
-      '<div class="toolbar kernelbar"><strong></strong><button class="save primary">保存快照</button><button class="find">查找</button><button class="go">跳行</button><button class="diff">查看差异</button><select class="history"></select><button class="one">恢复文件</button><button class="all danger">恢复全部</button></div><div class="panes"><div class="explorer"><div class="lookup"><input placeholder="文件名或代码" value="sd.c"><button class="names">文件</button><button class="code">代码</button></div><div class="toolbar"><button class="tree">目录树</button><button class="changed"></button></div><div class="files"></div></div><div class="source"><div class="filename">选择左侧文件，或搜索 sd_probe</div><div class="cmHost"></div></div></div>';
+      '<div class="toolbar kernelbar"><strong></strong><button class="save primary">保存快照</button><button class="compile">编译</button><button class="find">查找</button><button class="go">跳行</button><button class="diff">查看差异</button><select class="history"></select><button class="one">恢复文件</button><button class="all danger">恢复全部</button></div><div class="panes"><div class="explorer"><div class="lookup"><input placeholder="文件名或代码" value="sd.c"><button class="names">文件</button><button class="code">代码</button></div><div class="toolbar"><button class="tree">目录树</button><button class="changed"></button></div><div class="files"></div></div><div class="source"><div class="filename">选择左侧文件，或搜索 sd_probe</div><div class="cmHost"></div></div></div>';
     function title() {
       el(".filename").textContent = path + (dirty ? " * 未保存" : "");
       el(".save").disabled = !dirty;
@@ -449,6 +472,9 @@ async function kernelPage(root) {
         if (path) await open(path);
       });
     }
+    root.openFile = open;
+    root.dirty = () => dirty;
+    el(".compile").onclick = safe(compileForm);
     el(".one").onclick = restore(false);
     el(".all").onclick = restore(true);
     sync();

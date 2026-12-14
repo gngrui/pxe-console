@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import compiler
 import terminal as bridge
 from catalog import Catalog
 from kernel import Kernel
@@ -42,11 +43,13 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS previews(job INTEGER PRIMARY KEY,key TEXT,idx INTEGER,output TEXT);
     CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,device TEXT,name TEXT,steps TEXT,status TEXT,results TEXT,created REAL,updated REAL);
     """)
+    compiler.init(c)
     c.execute("UPDATE images SET status='interrupted' WHERE status='building'")
     c.execute("UPDATE jobs SET status='interrupted' WHERE status='running'")
     c.execute("INSERT OR IGNORE INTO job_counter VALUES(1,0)")
     c.execute("UPDATE job_counter SET last=max(last,(SELECT coalesce(max(id),0) FROM jobs))")
     c.execute("DELETE FROM previews WHERE job NOT IN (SELECT id FROM jobs WHERE status='queued')")
+builder=compiler.Compiler(DATA,kernel,db,DEMO)
 def slug(s):
     if not isinstance(s,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}',s): raise ValueError('版本格式非法')
     return s
@@ -60,11 +63,16 @@ def boot(a):
     if not v: return '#!ipxe\necho No active image\nshell\n'
     path=f"{URL}/live/{archdir(a)}/versions/{v[0]['version']}"
     return f'#!ipxe\nkernel {path}/vmlinuz initrd=initrd.img boot=live components ip=dhcp fetch={path}/filesystem.squashfs\ninitrd {path}/initrd.img\nboot\n'
-def build(id,a,v,p):
+def build(id,a,v,p,custom):
     try:
         f=p/'apt.txt'
         with (DATA/f'build-{id}.log').open('w') as log:
-            rc=subprocess.call([str(BASE/'build-image.sh'),a,v,str(f),str(p)],stdout=log,stderr=subprocess.STDOUT)
+            kdir=''
+            if custom:
+                kdir=builder.folder(custom['id'])
+                if compiler.sha(kdir/'image.deb')!=custom['checksum']: raise ValueError('内核 DEB 校验失败')
+                (p/'kernel.json').write_text(json.dumps({key:custom[key] for key in ('id','revision','release','checksum')}))
+            rc=subprocess.call([str(BASE/'build-image.sh'),a,v,str(f),str(p),str(kdir)],stdout=log,stderr=subprocess.STDOUT)
         write('UPDATE images SET status=? WHERE id=?',('ready' if rc==0 and ready(a,v) else 'failed',id))
     except Exception as e:
         (DATA/f'build-{id}.log').write_text(str(e));write("UPDATE images SET status='failed' WHERE id=?",(id,))
@@ -100,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if not post and path == '/ws/terminal':
                 return bridge.connect(self, CONF, DATA)
-            if not post and path in ('/','/app.js','/style.css','/console.js','/extensions.js','/editor.js','/xterm.js','/addon-fit.js','/xterm.css'):
+            if not post and path in ('/','/app.js','/style.css','/console.js','/extensions.js','/compile.js','/editor.js','/xterm.js','/addon-fit.js','/xterm.css'):
                 f=BASE/'static'/('index.html' if path=='/' else path[1:])
                 return self.send(f.read_bytes(),kind={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css'}[f.suffix])
             if not post and path.startswith('/boot/'):
@@ -128,6 +136,8 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/catalog' and post:
                 if b.get('op')=='upload': raise ValueError('请上传 DEB')
                 return self.send(catalog.change(b['arch'],b['op'],b.get('name',''),b.get('default',False)))
+            if path.startswith('/api/compile/') and post:
+                return self.send(builder.handle(path.split('/')[-1],b))
             if path.startswith('/api/kernel/') and post:
                 return self.send(kernel.handle(path.split('/')[-1],b))
             if path=='/api/image-packages' and not post:
@@ -146,13 +156,14 @@ class Handler(BaseHTTPRequestHandler):
                 if DEMO: raise ValueError('演示模式不构建镜像')
                 with db() as c:
                     c.execute('BEGIN IMMEDIATE')
-                    if c.execute("SELECT 1 FROM images WHERE status='building'").fetchone(): raise ValueError('已有构建进行中')
+                    if compiler.busy(c): raise ValueError('已有构建进行中')
+                    custom=builder.artifact(c,b.get('kernel_id'),a)
                     i=max([c.execute('SELECT COALESCE(MAX(id),0) FROM images').fetchone()[0]]+[int(f.stem.split('-')[1]) for f in DATA.glob('build-*.log') if f.stem.split('-')[1].isdigit()])+1
                     folder=DATA/('inputs-'+secrets.token_hex(10))
                     if c.execute('SELECT 1 FROM images WHERE arch=? AND version=?',(a,v)).fetchone(): raise ValueError('版本已存在')
                     p=catalog.freeze(a,b,folder)
-                    c.execute('INSERT INTO images(id,arch,version,status,packages,created) VALUES(?,?,?,?,?,?)',(i,a,v,'building',p,time.time()))
-                threading.Thread(target=build,args=(i,a,v,folder),daemon=True).start()
+                    c.execute('INSERT INTO images(id,arch,version,status,packages,created,kernel_id) VALUES(?,?,?,?,?,?,?)',(i,a,v,'building',p,time.time(),custom['id'] if custom else None))
+                threading.Thread(target=build,args=(i,a,v,folder,custom),daemon=True).start()
                 return self.send({'id':i})
             if path=='/api/import' and post:
                 a=b['arch'];v=slug(b['version'])

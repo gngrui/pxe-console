@@ -45,6 +45,7 @@ const titles = {
   images: "镜像管理",
   catalog: "软件包管理",
   kernel: "内核管理",
+  builds: "内核编译",
   scripts: "脚本库",
   workflows: "功能编排",
   jobs: "执行记录",
@@ -148,7 +149,7 @@ function render() {
   document
     .querySelectorAll("nav button")
     .forEach((b) => b.classList.toggle("active", b.dataset.page === page));
-  if (page === "catalog" || page === "kernel") return extensionPage(page);
+  if (page === "catalog" || page === "kernel" || page === "builds") return extensionPage(page);
   let h = "";
   if (page === "devices") {
     let ds = state.devices.filter((d) =>
@@ -207,12 +208,13 @@ function render() {
         .join("") +
       '</div><div class="panel"><div class="toolbar"><button class="primary" id="build">＋ 构建版本</button><button id="import">导入已有版本</button><button id="pkgManage">软件包管理</button></div>' +
       table(
-        ["架构", "版本", "状态", "创建时间", "操作"],
+        ["架构", "版本", "内核", "状态", "创建时间", "操作"],
         state.images.map((i) => {
           let active = state.routes.some((r) => r.arch === i.arch && r.version === i.version);
           return tr([
             esc(i.arch),
             "<strong>" + esc(i.version) + "</strong>",
+            i.kernel_id ? "K" + i.kernel_id : "默认 / 外部",
             status(i.status) + (active ? ' <span class="pill good">下发中</span>' : ""),
             date(i.created),
             '<div class="row-actions"><button data-packages="' +

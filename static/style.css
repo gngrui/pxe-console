@@ -787,3 +787,38 @@ dialog:has(#key) #closeModal {
     resize: vertical;
   }
 }
+.klist {
+  overflow: auto;
+  max-height: 48%;
+  min-height: 100px;
+  flex: 1;
+}
+.work .logtitle {
+  flex: 1;
+}
+.logtitle + label {
+  margin: 0;
+}
+.klog {
+  flex: 1;
+  margin: 0;
+  overflow: auto;
+  font-size: 13px;
+}
+.klog button {
+  font: inherit;
+  color: #f6c071;
+  text-align: left;
+  white-space: pre-wrap;
+  background: none;
+  border: none;
+  padding: 0;
+  min-height: 0;
+}
+.free {
+  margin-left: auto;
+  color: #43576c;
+}
+#kfile {
+  margin-top: 6px;
+}

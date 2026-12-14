@@ -1,18 +1,39 @@
-# PXE Fleet 管理控制台 0.5
+# PXE Fleet 管理控制台 0.6
 
 面向隔离的硬件实验网。Python 3 + python3-websockets + SQLite + 原生 HTML/CSS/JS；管理端需要 root（运行 live-build），无 Node/npm 或 Python pip 运行依赖。现有 DHCP/TFTP/Nginx 不需重建。
 
-## v0.5 · 内核管理与软件包管理
+## v0.6 · 内核管理与软件包管理
 
 升级前先确认使用标准安装目录，退出正在执行的 SSH 任务，等待所有镜像构建完成。如果手工修改了 build-image.sh 等程序文件，另外保存这些变动。解压至独立目录，执行以下操作。
 
 ```bash
-cd ~/PXE-Fleet-v0.5/pxe-console
+cd ~/PXE-Fleet-v0.6/pxe-console
 sudo bash upgrade.sh
 sudo systemctl is-active pxe-console
 ```
 
-升级脚本缺少 Git 或 python3-websockets 时会调用 APT。现有数据库、令牌、静态引导和已发布镜像保持原样。浏览器按 Ctrl+F5。现有客户端无需更新。本版本仍使用 Debian 默认内核，不编译或分发编辑后的内核。
+升级会通过 APT 补齐编译依赖并创建 pxe-builder 账号。保留数据库、令牌、静态引导及已发布镜像。浏览器按 Ctrl+F5。现有客户端无需更新。
+
+### v0.6 首次编译与回退
+
+使用 Debian 13 amd64 虚拟机和 systemd。4 核、8 GB 内存建议用默认 3 线程，编译服务内存上限 6 GB。40 GB 磁盘需先用 `df -h /var /root` 核对余量，建议至少留出 16 GiB，实际用量取决于配置和镜像数量。编译和镜像构建互斥，忙时请稍后提交。只使用可信源码和配置，自编内核未签名。保留一个已验证能启动的旧镜像。
+
+1. 在「内核管理」导入源码。建议先编译未修改的基线，再编辑并保存。每次任务固定 Git 提交，后续编辑不影响该任务。
+2. 打开「内核编译」，选择同系列 amd64 配置。可选虚拟机的 /boot/config-* 或上传目标系统的配置。首次完整编译，后续可增量编译。清除缓存后下一次需要重新完整编译。查看日志确认实际 release 和任务状态。
+3. 在「镜像管理」新建 amd64 版本，选择成功的自编内核。保留 Debian 默认选项即可沿用原流程。arm64 暂仅支持默认内核。已关联镜像的内核不能直接删除。产物仅供 PXE 打包，请勿安装到管理虚拟机。
+4. 构建成功后手动切换当前下发版本。所有通过管理入口引导的同架构机器下次 PXE 启动都会使用它。请在维护窗口操作，先重启一台有远程控制台的机器。客户端执行以下命令。
+
+```bash
+uname -r
+cat /etc/pxe-kernel-release
+cat /etc/pxe-image-version
+cat /proc/cmdline
+systemctl is-active pxe-agent
+```
+
+前两行应相同并带有 -pxe-编号。检查 fetch 路径指向新版本，Agent 应显示 active。若启动失败，在镜像管理中切回旧版本，再通过 BMC 或本地控制台重新 PXE 启动。切换不会重启运行中的机器。
+
+验证范围：test_v06.py 使用小型 C 工程和模拟的服务管理器，test_live.sh 使用合成的启动文件检查版本。它们不能代替完整 Linux 编译、真实 live-build、网卡和 RAID 启动测试。
 
 ### 选择源码基线
 

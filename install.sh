@@ -9,11 +9,14 @@ PY
 SRC=$(cd "$(dirname "$0")";pwd)
 apt-get update
 apt-get install -y git xz-utils live-build debootstrap openssh-client python3 python3-websockets nginx qemu-user-static binfmt-support squashfs-tools
+bash "$SRC/setup-compiler.sh"
 install -d -m 700 /etc/pxe-console /var/lib/pxe-console
 install -d /opt/pxe-console /var/www/html/live /root/live/managed
-cp -a "$SRC"/{server.py,terminal.py,kernel.py,catalog.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} /opt/pxe-console/
+cp -a --no-preserve=ownership "$SRC"/{server.py,terminal.py,compiler.py,kworker.py,kernel-live.sh,kernel.py,catalog.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} /opt/pxe-console/
 bash "$SRC/install-vendor-packages.sh" "$SRC" /opt/pxe-console
 chmod +x /opt/pxe-console/build-image.sh
+chmod 755 /opt/pxe-console
+chmod 644 /opt/pxe-console/kworker.py
 umask 077
 if [[ ! -f /etc/pxe-console/admin.token ]]; then
  python3 -c 'import secrets; print(secrets.token_urlsafe(32))' >/etc/pxe-console/admin.token

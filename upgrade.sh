@@ -12,9 +12,11 @@ if ! /usr/bin/python3 -c "import websockets.server" 2>/dev/null; then apt-get up
 python3 - <<'PY'
 import sqlite3
 with sqlite3.connect('/var/lib/pxe-console/db.sqlite') as c:
+    if c.execute("SELECT 1 FROM sqlite_master WHERE name='kernels'").fetchone() and c.execute("SELECT 1 FROM kernels WHERE status IN ('building','canceling')").fetchone(): raise SystemExit("Wait for kernel build")
     if c.execute("SELECT 1 FROM images WHERE status='building'").fetchone() or c.execute("SELECT 1 FROM jobs WHERE status='running'").fetchone():
         raise SystemExit('Wait for all builds and running jobs to finish before upgrading.')
 PY
+bash "$SRC/setup-compiler.sh"
 BACKUP=/root/pxe-console-backup-$(date +%Y%m%d-%H%M%S)
 mkdir -m 700 "$BACKUP"
 systemctl stop pxe-console
@@ -32,9 +34,11 @@ restore_program() {
     echo "Upgrade failed. Previous program restored from $BACKUP" >&2
 }
 trap restore_program EXIT
-cp -a "$SRC"/{server.py,terminal.py,kernel.py,catalog.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} "$DEST/"
+cp -a --no-preserve=ownership "$SRC"/{server.py,terminal.py,compiler.py,kworker.py,kernel-live.sh,kernel.py,catalog.py,live_output.py,build-image.sh,package_manifest.py,validate_storcli.py,base-packages.txt,static,agent} "$DEST/"
 bash "$SRC/install-vendor-packages.sh" "$SRC" "$DEST"
 chmod +x "$DEST/build-image.sh"
+chmod 755 /opt/pxe-console
+chmod 644 /opt/pxe-console/kworker.py
 systemctl start pxe-console
 sleep 2
 systemctl is-active --quiet pxe-console

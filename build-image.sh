@@ -11,6 +11,15 @@ if [[ -n "${4:-}" ]]; then
     APT_BASE=/dev/null
     DEB_DIR=$4
 fi
+KDIR=${5:-}
+KOPTS=()
+if [[ -n "$KDIR" ]]; then
+    [[ $ARCH == amd64 ]]
+    KREL=$(cat "$KDIR/release")
+    [[ $KREL =~ ^[a-zA-Z0-9.+_-]+-pxe-[0-9]+$ ]]
+    KOPTS=(--linux-packages none)
+    source "$BASE/kernel-live.sh"
+fi
 source /etc/pxe-console/settings
 case "$ARCH" in amd64) WEB=x86_64;; arm64) WEB=arm64;; *) exit 2;; esac
 [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || exit 2
@@ -20,7 +29,7 @@ QEMU=()
 if [[ "$ARCH" == arm64 && "$(uname -m)" != aarch64 ]]; then
  QEMU=(--bootstrap-qemu-arch arm64 --bootstrap-qemu-static /usr/bin/qemu-aarch64-static)
 fi
-lb config -a "$ARCH" --distribution trixie "${QEMU[@]}" --mirror-bootstrap "$MIRROR" --mirror-chroot "$MIRROR" --mirror-binary "$MIRROR" --security false --updates true --binary-images iso-hybrid --debian-installer none --apt-recommends false --apt-indices false --bootappend-live "boot=live components"
+lb config "${KOPTS[@]}" -a "$ARCH" --distribution trixie "${QEMU[@]}" --mirror-bootstrap "$MIRROR" --mirror-chroot "$MIRROR" --mirror-binary "$MIRROR" --security false --updates true --binary-images iso-hybrid --debian-installer none --apt-recommends false --apt-indices false --bootappend-live "boot=live components"
 mkdir -p config/package-lists config/includes.chroot/{etc/modules-load.d,etc/systemd/system/multi-user.target.wants,etc/network/interfaces.d,usr/local/sbin,root/.ssh} config/hooks/live
 tr ' ' '\n' < "$APT_BASE" > config/package-lists/custom.list.chroot
 cat "$PKGFILE" >> config/package-lists/custom.list.chroot
@@ -90,7 +99,12 @@ mkdir -p /etc/systemd/system/ssh.service.d
 printf '[Service]\nExecStartPre=/usr/bin/ssh-keygen -A\n' > /etc/systemd/system/ssh.service.d/keys.conf
 HOOK
 chmod +x config/hooks/live/0100-pxe.hook.chroot
-lb build
+if [[ -n "$KDIR" ]]; then
+    prepare_custom_kernel
+    custom_live
+else
+    lb build
+fi
 test -f chroot/etc/pxe-agent.json
 grep -q '^user:' chroot/etc/passwd
 test -f chroot/etc/ssh/sshd_config.d/00-pxe.conf
@@ -107,8 +121,14 @@ chmod 755 "$WEBROOT/live/$WEB" "$(dirname "$DEST")"
 test ! -e "$DEST"
 STAGE=$(mktemp -d "$(dirname "$DEST")/.stage.XXXXXX")
 trap 'rm -rf "$STAGE"' EXIT
-cp binary/live/vmlinuz-* "$STAGE/vmlinuz"
-cp binary/live/initrd.img-* "$STAGE/initrd.img"
+if [[ -n "$KDIR" ]]; then
+    cp "binary/live/vmlinuz-$KREL" "$STAGE/vmlinuz"
+    cp "binary/live/initrd.img-$KREL" "$STAGE/initrd.img"
+    cp "$DEB_DIR/kernel.json" "$STAGE/"
+else
+    cp binary/live/vmlinuz-* "$STAGE/vmlinuz"
+    cp binary/live/initrd.img-* "$STAGE/initrd.img"
+fi
 cp binary/live/filesystem.squashfs "$STAGE/"
 python3 "$BASE/package_manifest.py" "$STAGE/filesystem.squashfs" "$APT_BASE" "$PKGFILE" local-packages.txt "$ARCH" "$DEB_DIR/local.json" > "$STAGE/packages.json"
 unsquashfs -l "$STAGE/filesystem.squashfs" > image-files.txt
