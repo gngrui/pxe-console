@@ -269,9 +269,6 @@ small,
 .tablewrap {
   overflow: auto;
 }
-.panel > .tablewrap {
-  border-width: 1px 0 0;
-}
 table {
   border-collapse: separate;
   border-spacing: 0;
@@ -838,7 +835,6 @@ nav details button{padding-left:19px;min-height:29px}
 .fleetview .tablewrap{flex:none;overflow:auto}
 .fleetview h3{margin:22px 0 6px}
 .fleetview p,.family p{margin:8px 0 14px;color:#526578;line-height:1.65}
-.fleetview td,.fleetview th{padding:8px 12px}
 .fleetview .tablewrap:last-child td:last-child:has(button[data-clean]){width:90px}
 .family section{margin-top:10px}
 .family .branch{display:grid;grid-template-columns:28px minmax(155px,1fr) auto 122px;align-items:center;border:1px solid #bdcad7;background:#f1f6fb;padding:10px 12px;gap:8px;min-width:435px}
@@ -871,3 +867,39 @@ nav details button{padding-left:19px;min-height:29px}
 #hwBody .tablewrap{overflow:auto;max-height:48vh}
 #hwBody th{position:sticky;top:0}
 #hwBody td{max-width:400px;overflow-wrap:anywhere}
+
+/* v0.9.1 — keep the frame on the scroll container, not the end cells. */
+#content {
+  --list-gap: clamp(8px, 1.5vw, 16px);
+}
+#content > .cards {
+  margin: var(--list-gap) var(--list-gap) 0;
+  padding: 0 0 12px;
+  border: 0;
+}
+#content > .panel:has(> .tablewrap) {
+  padding: var(--list-gap);
+}
+#content > .cards + .panel:has(> .tablewrap) {
+  padding-top: 0;
+}
+#content .panel > .toolbar:has(+ .tablewrap) {
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+}
+#content .panel > .tablewrap {
+  border: 1px solid var(--line);
+}
+#content .panel > .tablewrap > table > :is(thead, tbody) > tr > :is(th, td) {
+  padding: 7px 11px;
+}
+#content .panel > .tablewrap tr > :last-child {
+  border-right: 0;
+}
+#content .panel > .tablewrap tbody tr:last-child > td {
+  border-bottom: 0;
+}
+#content .fleetview > p:first-child {
+  margin-top: 0;
+}

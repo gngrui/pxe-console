@@ -106,6 +106,24 @@ def test(d):
             == 1
         )
         shot("storage")
+        p.unroute("**/api/fleet", fixture)
+        for name in ("storage", "images", "tasks"):
+            if name != "storage":
+                p.click(f"[data-page={name}]")
+            p.wait_for_selector("#content .panel > .tablewrap th")
+            for width in (1290, 960):
+                p.set_viewport_size(dict(width=width, height=720))
+                assert p.evaluate("""() => {
+                    const panel = document.querySelector('#content > .panel');
+                    return [...panel.querySelectorAll(':scope > .tablewrap')].every(w => {
+                        const s = getComputedStyle(w), r = w.getBoundingClientRect();
+                        const x = r.left - panel.getBoundingClientRect().left;
+                        return x >= 8 && Math.abs(panel.clientWidth - r.width - 2*x) < 1
+                            && s.borderLeftWidth === '1px' && s.borderRightWidth === '1px'
+                            && getComputedStyle(w.querySelector('th:last-child')).borderRightWidth === '0px';
+                    });
+                }"""), (name, width)
+            p.set_viewport_size(dict(width=1290, height=720))
         p.fill("#navFilter", "内核")
         p.click("[data-page=kernel]")
         p.click(".names")
