@@ -364,6 +364,60 @@ class Kernel:
             else []
         )
 
+    def index_state(self):
+        raw = self.git("diff", "--cached", "--raw", "--no-abbrev", "-z", "--no-renames")
+        return dict(
+            indexKey=hashlib.sha256(raw).hexdigest(),
+            staged=[p.decode() for p in raw.split(b"\0")[1::2]],
+            unstaged=self.git("diff", "--name-only", "-z").decode().split("\0")[:-1],
+        )
+
+    def stage_action(self, op, b, path):
+        state = self.index_state()
+        if b.get("indexKey") != state["indexKey"] or b.get("branch") != self.branch():
+            raise ValueError("暂存区或分支已变化，请核对后刷新页面")
+        if any((self.root / ".git" / n).exists() for n in
+               ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge", "sequencer")):
+            raise ValueError("请先处理未完成的 Git 操作")
+        if op == "stage":
+            if not self.branch():
+                raise ValueError("请先从此提交新建分支")
+            p = self.file(path)
+            data = b["text"].encode()
+            if len(data) > LIMIT or b"\0" in data or p.stat().st_size > LIMIT:
+                raise ValueError("文件无效或超过 2 MiB")
+            original = p.read_bytes()
+            if hashlib.sha256(original).hexdigest() != b.get("disk"):
+                raise ValueError("磁盘文件已经变化，请重新打开核对")
+            def write(content):
+                with tempfile.NamedTemporaryFile(dir=p.parent, delete=False) as tmp:
+                    tmp.write(content)
+                os.chmod(tmp.name, p.stat().st_mode & 0o777)
+                os.replace(tmp.name, p)
+            if data != original:
+                write(data)
+            try:
+                self.git("add", "--", path)
+            except Exception:
+                if data != original:
+                    write(original)
+                raise
+            return dict(disk=hashlib.sha256(data).hexdigest())
+        if op == "unstage":
+            self.file(path)
+            if path not in state["staged"]:
+                raise ValueError("文件未暂存")
+            self.git("restore", "--staged", "--", path)
+        elif op == "commit-index":
+            message = b.get("message", "").strip()
+            if not self.branch() or not state["staged"] or not message or len(message) > 140:
+                raise ValueError("请确认当前分支、暂存内容并填写 1–140 字提交说明")
+            self.git("commit", "-q", "-m", message)
+        elif op == "index-diff":
+            patch = self.git("diff", "--cached", "--no-ext-diff", "--no-color")
+            return dict(text=patch[:LIMIT].decode(errors="replace"), truncated=len(patch)>LIMIT)
+        return dict(head=self.git("rev-parse", "HEAD").decode().strip())
+
     def handle(self, op, b):
         with self.lock:
             if op == "status":
@@ -381,6 +435,7 @@ class Kernel:
                         .splitlines()
                     )
                     result.update(
+                        **self.index_state(),
                         branch=self.branch(),
                         history=[x.split("\t", 2) for x in history],
                         base=self.git("log", "-1", "--format=%B", "baseline")
@@ -508,7 +563,7 @@ class Kernel:
                 data = p.read_bytes()
                 if b"\0" in data:
                     raise ValueError("不支持二进制文件")
-                return dict(text=data.decode(), head=head)
+                return dict(text=data.decode(), head=head, disk=hashlib.sha256(data).hexdigest())
             if op == "diff":
                 if path:
                     self.file(path)
@@ -526,6 +581,8 @@ class Kernel:
                 )
             if b.get("head") != head:
                 raise ValueError("工作区已发生变化，请先备份编辑内容并重新打开")
+            if op in ("stage", "unstage", "commit-index", "index-diff"):
+                return self.stage_action(op, b, path)
             if op == "ref":
                 return self.change_ref(b, head, rev)
             if "branch" in b and b["branch"] != self.branch():
@@ -548,8 +605,9 @@ class Kernel:
                         raise ValueError("文件重复、无效或超过 2 MiB")
                     if p.read_bytes() != data:
                         changes[p] = data
+                disks = {f["path"]: hashlib.sha256(f["text"].encode()).hexdigest() for f in files}
                 if not changes:
-                    return dict(head=head)
+                    return dict(head=head, disks=disks)
                 if self.git("status", "--porcelain", "-uno"):
                     raise ValueError("Git 工作区有外部修改，请先核对")
                 message = (
@@ -575,5 +633,5 @@ class Kernel:
                         *paths,
                     )
                     raise
-                return dict(head=self.git("rev-parse", "HEAD").decode().strip())
+                return dict(head=self.git("rev-parse", "HEAD").decode().strip(), disks=disks)
             raise ValueError("未知操作，单个文件请从 Git 树取出后手动提交")

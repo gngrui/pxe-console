@@ -127,6 +127,38 @@ def check(d):
             p.click("[data-git=new]")
             p.wait_for_selector(".kernelbar strong:has-text('scsi-test')")
             assert graph()["head"] == b and not errors, errors
+            p.click(".names")
+            p.click(".files button")
+            def edit(text):
+                p.click(".cm-content")
+                p.keyboard.press("Control+Home")
+                p.keyboard.type(text)
+            edit("/* first */")
+            p.click(".stageFile")
+            p.wait_for_selector(".indexPanel:has-text('(1)')")
+            assert graph()["head"] == b and b"first" in k.git("diff","--cached")
+            p.reload()
+            if p.locator("#key").is_visible():
+                p.fill("#key","demo")
+                p.press("#key","Enter")
+            p.click("[data-page=kernel]")
+            p.click(".indexPanel")
+            p.click("[data-unstage]")
+            p.wait_for_selector("[data-edit=u0]")
+            assert not k.git("diff","--cached") and b"first" in k.git("diff")
+            p.click("[data-edit=u0]")
+            p.click(".stageFile")
+            p.wait_for_selector(".indexPanel:has-text('(1)')")
+            edit("/* later */")
+            p.click(".indexPanel")
+            assert "later" not in p.inner_text(".indexPatch")
+            p.fill("#indexMessage","test staged version")
+            p.click("#save")
+            p.wait_for_selector(".indexPanel:has-text('(0)')")
+            saved=k.git("show","HEAD:"+file)
+            assert b"first" in saved and b"later" not in saved
+            assert "later" in p.inner_text(".cm-content") and not errors,errors
+            print("PASS stage, reload, unstage, restage and commit while editing")
             browser.close()
             print(
                 "PASS Git tree, branch checkout, pinned compilation form, uncommitted file extraction"

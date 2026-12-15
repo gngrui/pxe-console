@@ -1,4 +1,10 @@
-# PXE Fleet 管理控制台 0.11.0
+# PXE Fleet 管理控制台 0.11.1
+
+## 内核管理 → 暂存区
+
+在分支上修改文件，点击「暂存文件」写入服务器工作区及 Git 索引。可逐个暂存多个文件。打开「暂存区」查看差异，输入说明后一次提交。暂存后继续编辑的内容不会自动加入，需再次暂存。取消暂存保留磁盘内容，未再次暂存的浏览器修改刷新后会丢失。
+
+暂存区由管理端用户共享。工作区或索引存在修改时请使用暂存区提交，再切换分支。编译只使用已提交版本。工作区干净时仍可按原方式直接提交。
 
 ## 内核管理 → Git 树
 
@@ -6,23 +12,23 @@
 - 「切换到提交」使用 git switch --detach，保留所有原分支。要继续修改可以从该点新建分支，或在首次提交时按提示创建。要回到原分支，从左上角选择 main 或之前的分支。
 - 「取出当前文件」只把所选提交中的文件内容放入已打开的编辑器。关闭并放弃可撤销，提交后才生成新哈希。旧的恢复记录保留。
 - 「更多操作」可标记比较起点、切换选中行与起点比较，也可以管理标签、重命名分支、删除已合并的分支、合并、拣选或反向提交。合并冲突自动中止。合并提交的详情按第一父提交比较。
-- 管理端共用一个工作区。未提交编辑只在当前浏览器，切换前请处理。仅提供本地 Git 常用操作。远程同步、变基、冲突手动解决等请在没有后台任务且服务已停止时通过服务器 Git CLI 操作。保留 baseline 标签及历史构建依赖的提交。
+- 管理端共用一个工作区。未暂存的浏览器编辑仅保存在当前页面，切换前请处理。仅提供本地 Git 常用操作。远程同步、变基、冲突手动解决等请在没有后台任务且服务已停止时通过服务器 Git CLI 操作。保留 baseline 标签及历史构建依赖的提交。
 
 
-## 从 v0.10.x 升级
+## 从 v0.10.x 或 v0.11.0 升级
 
 先提交编辑内容，等待构建及远程任务结束。服务重启会断开现有网页 SSH 会话。Windows PowerShell 执行
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.11.0.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.11.1.zip" geng@192.168.254.10:/home/geng/
 ssh geng@192.168.254.10
 ```
 
 PXE 虚拟机执行
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.11.0.zip -d /home/geng/PXE-Fleet-v0.11.0 &&
-sudo bash /home/geng/PXE-Fleet-v0.11.0/pxe-console/upgrade.sh &&
+unzip -o /home/geng/PXE-Fleet-v0.11.1.zip -d /home/geng/PXE-Fleet-v0.11.1 &&
+sudo bash /home/geng/PXE-Fleet-v0.11.1/pxe-console/upgrade.sh &&
 sudo systemctl is-active pxe-console
 ```
 

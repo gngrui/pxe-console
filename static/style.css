@@ -906,3 +906,6 @@ nav details button{padding-left:19px;min-height:29px}
 .gitTools>div:first-child button{flex:none}
 .gitTools>div:first-child select{max-width:none}
 .gitTools>div:last-of-type select{min-width:88px}
+.indexRow{display:flex;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}
+.indexRow button:first-child{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis}
+.indexPatch{margin:12px 0;background:#101820;color:#e2ecf6;max-height:37vh;overflow:auto;padding:12px;font:13px/1.5 monospace;white-space:pre}

@@ -362,7 +362,7 @@ async function kernelPage(root) {
       return;
     }
     root.innerHTML =
-      '<div class="toolbar kernelbar"><strong></strong><button class="save primary">提交文件</button><button class="commit">多文件提交</button><button class="compile">编译</button><button class="find">查找</button><button class="go">跳行</button><button class="diff">与基线比较</button></div><div class="panes"><div class="explorer"><div class="lookup"><input placeholder="文件名或代码" value="sd.c"><button class="names">文件</button><button class="code">代码</button></div><div class="toolbar"><button class="tree">目录树</button><button class="gitTree">Git 树</button><button class="changed"></button></div><div class="toolbar"><button class="recent">最近与收藏</button><button class="symbols">符号</button><button class="star"></button></div><div class="files"></div></div><div class="source"><div class="docTabs"></div><div class="filename">选择左侧文件，或搜索 sd_probe</div><div class="cmHost"></div></div></div>';
+      '<div class="toolbar kernelbar"><strong></strong><button class="stageFile">暂存文件</button><button class="indexPanel"></button><button class="save primary">提交文件</button><button class="commit">多文件提交</button><button class="compile">编译</button><button class="find">查找</button><button class="go">跳行</button><button class="diff">与基线比较</button></div><div class="panes"><div class="explorer"><div class="lookup"><input placeholder="文件名或代码" value="sd.c"><button class="names">文件</button><button class="code">代码</button></div><div class="toolbar"><button class="tree">目录树</button><button class="gitTree">Git 树</button><button class="changed"></button></div><div class="toolbar"><button class="recent">最近与收藏</button><button class="symbols">符号</button><button class="star"></button></div><div class="files"></div></div><div class="source"><div class="docTabs"></div><div class="filename">选择左侧文件，或搜索 sd_probe</div><div class="cmHost"></div></div></div>';
     const recentKey = "pxe-recent",
       starKey = "pxe-stars";
     const items = (k) => JSON.parse(localStorage.getItem(k) || "[]");
@@ -370,8 +370,19 @@ async function kernelPage(root) {
       el(".filename").textContent = path
         ? path + (tabs.get(path)?.dirty ? "  ·  未提交" : "")
         : "从左侧打开源码文件";
-      el(".save").disabled = !tabs.get(path)?.dirty || saving;
-      el(".commit").disabled = !dirty() || saving;
+      const pending = info.staged.length || info.unstaged.length;
+      el(".indexPanel").textContent = "暂存区 (" + info.staged.length + ")";
+      el(".indexPanel").disabled = saving;
+      el(".stageFile").disabled =
+        saving ||
+        !path ||
+        !(tabs.get(path)?.dirty || info.unstaged.includes(path));
+      if (info.staged.includes(path))
+        el(".filename").textContent += "  ·  已暂存";
+      if (info.unstaged.includes(path))
+        el(".filename").textContent += "  ·  工作区未暂存";
+      el(".save").disabled = pending || !tabs.get(path)?.dirty || saving;
+      el(".commit").disabled = pending || !dirty() || saving;
       el(".symbols").disabled =
         el(".star").disabled =
         el(".find").disabled =
@@ -437,7 +448,7 @@ async function kernelPage(root) {
       );
       el(".docTabs").append(tab);
       el(".cmHost").append(host);
-      const t = { host, tab, base: data.text, dirty: false };
+      const t = { host, tab, base: data.text, disk: data.disk, dirty: false };
       tabs.set(name, t);
       t.editor = openCode(host, historical ?? data.text, () => {
         t.dirty = t.editor.value() !== t.base;
@@ -561,8 +572,109 @@ async function kernelPage(root) {
       el(".changed").textContent = "仅改动 (" + info.changed.length + ")";
       title();
     }
+    function indexArgs() {
+      return {
+        head: head || info.history[0][0],
+        branch: info.branch,
+        indexKey: info.indexKey,
+      };
+    }
+    async function stageAction(op, args) {
+      if (saving) return;
+      saving = true;
+      title();
+      try {
+        const result = await call(op, { ...indexArgs(), ...args });
+        if (disposed) return;
+        if (op === "stage") {
+          const t = tabs.get(args.path);
+          t.disk = result.disk;
+          t.base = args.text;
+          t.dirty = t.editor.value() !== t.base;
+        }
+        if (op === "commit-index") head = result.head;
+        info = await call("status");
+        sync();
+        if (op === "commit-index") {
+          if (el(".gitGraph")) await showGraph();
+          else await tree();
+        }
+      } finally {
+        saving = false;
+        if (!disposed) title();
+      }
+    }
+    el(".stageFile").onclick = safe(async () => {
+      const t = tabs.get(path);
+      if (!t) return;
+      await stageAction("stage", {
+        path,
+        text: t.editor.value(),
+        disk: t.disk,
+      });
+    });
+    async function stagePanel() {
+      const patch = await call("index-diff", indexArgs());
+      const row = (name, i, staged) =>
+        '<div class="indexRow"><button data-edit="' +
+        (staged ? "s" : "u") +
+        i +
+        '">' +
+        esc(name) +
+        "</button>" +
+        (tabs.get(name)?.dirty ? " · 另有编辑" : "") +
+        (staged ? '<button data-unstage="' + i + '">取消暂存</button>' : "") +
+        "</div>";
+      modal(
+        "<h2>Git 暂存区 · " +
+          esc(info.branch || "分离 HEAD") +
+          "</h2>" +
+          "<p>仅提交下列已暂存版本。取消暂存会保留工作区文件。</p>" +
+          info.staged.map((n, i) => row(n, i, true)).join("") +
+          (info.unstaged.length
+            ? "<h3>工作区未暂存</h3>" +
+              info.unstaged.map((n, i) => row(n, i, false)).join("")
+            : "") +
+          (info.staged.length
+            ? '<pre class="indexPatch">' +
+              esc(patch.text) +
+              (patch.truncated ? "\n仅显示前 2 MiB" : "") +
+              '</pre><label>提交说明</label><input maxlength="140" id="indexMessage"><button id="save" class="primary">提交暂存内容</button>'
+            : "<p>暂无暂存内容。打开修改过的文件，点击「暂存文件」。</p>"),
+        true,
+      );
+      for (const b of document.querySelectorAll(".indexRow [data-edit]")) {
+        b.onclick = safe(async () => {
+          const key = b.dataset.edit;
+          $("modal").close();
+          await open(
+            (key[0] === "s" ? info.staged : info.unstaged)[
+              Number(key.slice(1))
+            ],
+          );
+        });
+      }
+      for (const b of document.querySelectorAll("[data-unstage]")) {
+        b.onclick = safe(async () => {
+          $("modal").close();
+          await stageAction("unstage", {
+            path: info.staged[b.dataset.unstage],
+          });
+          await stagePanel();
+        });
+      }
+      if (info.staged.length)
+        $("save").onclick = safe(async () => {
+          const input = $("indexMessage");
+          if (!input.value.trim()) return input.focus();
+          $("modal").close();
+          await stageAction("commit-index", { message: input.value.trim() });
+        });
+    }
+    el(".indexPanel").onclick = safe(stagePanel);
     async function commit(names, message, compile = false) {
       if (saving || !names.length) return;
+      if (info.staged.length || info.unstaged.length) return stagePanel();
       const files = names.map((n) => ({
         path: n,
         text: tabs.get(n).editor.value(),
@@ -594,6 +706,7 @@ async function kernelPage(root) {
         head = result.head;
         for (const f of files) {
           const t = tabs.get(f.path);
+          t.disk = result.disks[f.path];
           t.base = f.text;
           t.dirty = t.editor.value() !== t.base;
         }
