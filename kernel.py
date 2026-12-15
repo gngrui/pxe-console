@@ -198,8 +198,161 @@ class Kernel:
             return rev
         if not re.fullmatch("[a-f0-9]{40}", rev):
             raise ValueError("无效快照")
-        self.git("merge-base", "--is-ancestor", rev, "HEAD")
+        if self.git("cat-file", "-t", rev).strip() != b"commit":
+            raise ValueError("请选择提交")
+        self.git("merge-base", "--is-ancestor", "baseline", rev)
         return rev
+
+    def branch(self):
+        return (
+            self.git("symbolic-ref", "--quiet", "HEAD", check=False)
+            .decode()
+            .strip()
+            .removeprefix("refs/heads/")
+        )
+
+    def graph(self, limit):
+        refs = []
+        lines = (
+            self.git(
+                "for-each-ref",
+                "--format=%(refname)%09%(objectname)%09%(*objectname)",
+                "refs/heads",
+                "refs/tags",
+            )
+            .decode()
+            .splitlines()
+        )
+        for line in lines:
+            name, oid, peeled = line.split("\t")
+            _, kind, name = name.split("/", 2)
+            refs.append(dict(name=name, kind=kind, id=peeled or oid))
+        rows = []
+        raw = self.git(
+            "log",
+            "--topo-order",
+            "--all",
+            "HEAD",
+            f"-{limit + 1}",
+            "--format=%H%x09%P%x09%as%x09%an%x09%s",
+        ).decode(errors="replace")
+        for line in raw.rstrip("\n").split("\n"):
+            oid, parents, date, author, subject = line.split("\t", 4)
+            rows.append(
+                dict(
+                    id=oid,
+                    parents=parents.split(),
+                    date=date,
+                    author=author,
+                    subject=subject,
+                )
+            )
+        return dict(
+            rows=rows[:limit],
+            more=len(rows) > limit,
+            refs=refs,
+            branch=self.branch(),
+            head=self.git("rev-parse", "HEAD").decode().strip(),
+        )
+
+    def clean(self):
+        if self.git("status", "--porcelain", "--untracked-files=normal"):
+            raise ValueError("工作区有外部改动，请先在服务器上处理")
+        if any(
+            (self.root / ".git" / n).exists()
+            for n in (
+                "MERGE_HEAD",
+                "CHERRY_PICK_HEAD",
+                "REVERT_HEAD",
+                "rebase-apply",
+                "rebase-merge",
+                "sequencer",
+            )
+        ):
+            raise ValueError("存在未完成的 Git 操作，请先在服务器上处理")
+
+    def change_ref(self, b, head, rev):
+        branch = self.branch()
+        if b.get("branch") != branch:
+            raise ValueError("当前分支已变化，请刷新")
+        self.clean()
+        action = b["action"]
+        if rev == "baseline":
+            rev = self.git("rev-parse", "baseline^{commit}").decode().strip()
+        name = b.get("name", "").strip()
+        if action in ("new", "switch", "delete", "tag", "untag", "rename"):
+            if (
+                not name
+                or len(name) > 128
+                or name.startswith("-")
+                or name in ("HEAD", "baseline", "@")
+                or re.fullmatch("[a-fA-F0-9]{40}", name)
+            ):
+                raise ValueError("名称无效或已保留")
+            prefix = "refs/tags/" if action in ("tag", "untag") else "refs/heads/"
+            self.git("check-ref-format", prefix + name)
+            if action in ("new", "rename", "tag") and self.git(
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/tags/" + name,
+                "refs/heads/" + name,
+            ):
+                raise ValueError("该分支或标签名称已使用")
+            if (
+                action in ("switch", "delete", "untag")
+                and self.git("rev-parse", "--verify", prefix + name + "^{commit}")
+                .decode()
+                .strip()
+                != rev
+            ):
+                raise ValueError("引用已变化，请刷新 Git 树")
+        if action == "checkout":
+            self.git("switch", "--detach", "--no-overwrite-ignore", rev)
+        elif action == "switch":
+            self.git("switch", "--no-guess", "--no-overwrite-ignore", name)
+        elif action == "new":
+            self.git("switch", "--no-overwrite-ignore", "-c", name, rev)
+        elif action == "tag":
+            self.git("tag", name, rev)
+        elif action == "untag":
+            self.git("merge-base", "--is-ancestor", rev, "HEAD")
+            self.git("tag", "-d", name)
+        elif action == "rename":
+            if not branch or branch == "main":
+                raise ValueError("请在非 main 分支上重命名")
+            self.git("branch", "-m", name)
+        elif action == "delete":
+            if name in ("main", branch):
+                raise ValueError("不能删除 main 或当前分支")
+            self.git("merge-base", "--is-ancestor", rev, "HEAD")
+            self.git("branch", "-d", name)
+        elif action in ("merge", "cherry-pick", "revert"):
+            if not branch:
+                raise ValueError("请先切换或新建分支")
+            args = {
+                "merge": ["--no-edit", "--no-ff"],
+                "cherry-pick": [],
+                "revert": ["--no-edit"],
+            }[action]
+            try:
+                self.git(action, *args, rev)
+            except ValueError as error:
+                marker = {
+                    "merge": "MERGE_HEAD",
+                    "cherry-pick": "CHERRY_PICK_HEAD",
+                    "revert": "REVERT_HEAD",
+                }[action]
+                if (self.root / ".git" / marker).exists():
+                    self.git(action, "--abort")
+                    raise ValueError(
+                        "存在冲突或空提交，已中止操作并保留原分支"
+                    ) from error
+                raise
+        else:
+            raise ValueError("未知 Git 操作")
+        return dict(
+            head=self.git("rev-parse", "HEAD").decode().strip(), branch=self.branch()
+        )
 
     def changes(self, rev):
         return (
@@ -228,6 +381,7 @@ class Kernel:
                         .splitlines()
                     )
                     result.update(
+                        branch=self.branch(),
                         history=[x.split("\t", 2) for x in history],
                         base=self.git("log", "-1", "--format=%B", "baseline")
                         .decode()
@@ -264,6 +418,8 @@ class Kernel:
                 return dict(ok=True)
             if not self.root.exists():
                 raise ValueError("请先导入源码")
+            if op == "graph":
+                return self.graph(min(5000, max(1, int(b.get("limit", 150)))))
             path = b.get("path", "")
             if op == "tree":
                 p = self.root / path
@@ -326,6 +482,25 @@ class Kernel:
                 return [dict(path=n) for n in names if text.lower() in n.lower()][:100]
             head = self.git("rev-parse", "HEAD").decode().strip()
             rev = self.revision(b.get("rev", "baseline"))
+            if op == "inspect":
+                parents = self.git("show", "-s", "--format=%P", rev).decode().split()
+                paths = (
+                    self.git("diff", "--name-only", "-z", parents[0], rev, "--")
+                    .decode(errors="replace")
+                    .split("\0")[:-1]
+                    if parents
+                    else []
+                )
+                return dict(paths=paths[:500], count=len(paths))
+            if op == "historical":
+                self.file(path)
+                spec = rev + ":" + path
+                if int(self.git("cat-file", "-s", spec)) > LIMIT:
+                    raise ValueError("文件过大")
+                data = self.git("cat-file", "blob", spec)
+                if b"\0" in data:
+                    raise ValueError("不是文本文件")
+                return dict(head=head, text=data.decode())
             if op == "read":
                 p = self.file(path)
                 if p.stat().st_size > LIMIT:
@@ -341,7 +516,7 @@ class Kernel:
                     "diff",
                     "--no-ext-diff",
                     rev,
-                    "HEAD",
+                    self.revision(b["to"]) if b.get("to") else "HEAD",
                     "--",
                     *([path] if path else []),
                 )
@@ -351,6 +526,16 @@ class Kernel:
                 )
             if b.get("head") != head:
                 raise ValueError("工作区已发生变化，请先备份编辑内容并重新打开")
+            if op == "ref":
+                return self.change_ref(b, head, rev)
+            if "branch" in b and b["branch"] != self.branch():
+                raise ValueError("当前分支已变化，请刷新")
+            if op == "restore" and not path:
+                return self.change_ref(
+                    dict(b, branch=self.branch(), action="checkout"), head, rev
+                )
+            if not self.branch():
+                raise ValueError("当前处于分离 HEAD，请从此提交新建分支后保存")
             if op in ("save", "save-many"):
                 files = [b] if op == "save" else b["files"]
                 if not isinstance(files, list) or not 1 <= len(files) <= 64:
@@ -391,19 +576,4 @@ class Kernel:
                     )
                     raise
                 return dict(head=self.git("rev-parse", "HEAD").decode().strip())
-            elif op == "restore":
-                if path:
-                    self.file(path)
-                message = "恢复 " + (path or "全部源码") + " 至 " + rev[:10]
-                self.git("restore", "--source=" + rev, "--worktree", "--", path or ".")
-            else:
-                raise ValueError("未知操作")
-            if self.git("diff", "--name-only", "HEAD"):
-                try:
-                    self.git("commit", "-q", "-a", "-m", message)
-                except Exception:
-                    self.git(
-                        "restore", "--source=HEAD", "--staged", "--worktree", "--", "."
-                    )
-                    raise
-            return dict(head=self.git("rev-parse", "HEAD").decode().strip())
+            raise ValueError("未知操作，单个文件请从 Git 树取出后手动提交")

@@ -8,7 +8,18 @@ const buildLabels = {
   interrupted: "已中断",
   canceled: "已取消",
 };
-async function compileForm() {
+function checkImageVersion(input) {
+  const ok = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(input.value.trim());
+  input.setCustomValidity(
+    ok
+      ? ""
+      : "镜像版本应为 1–64 位，首位为英文字母或数字，仅可使用英文字母、数字、点、短横线及下划线。",
+  );
+  input.oninput = () => input.setCustomValidity("");
+  if (!ok) input.reportValidity();
+  return ok;
+}
+async function compileForm(pinned) {
   const [src, settings] = await Promise.all([
     api("kernel/status", {}),
     compilation("list"),
@@ -16,6 +27,8 @@ async function compileForm() {
   if (!src.ready) throw Error("请先在内核管理页导入 Debian 源码");
   if (workspaces.kernel?.dirty?.()) throw Error("请先保存当前编辑的源码");
 
+  if (typeof pinned === "string" && !src.history.some(([h]) => h === pinned))
+    src.history.unshift([pinned, "", "Git 树选择"]);
   const opts = src.history
     .map(
       ([hash, day, msg]) =>
@@ -47,11 +60,12 @@ async function compileForm() {
       '<div class="formRow">模式 <select id="kmode"><option value="incremental">增量（首次自动完整）</option><option value="full">完整 · 清空上次缓存</option></select> 并发 <input id="kthreads" type="number" value="3" min="1" max="4"></div>' +
       '<p>每次编译生成独立版本号。关闭调试符号并重置发行版证书路径。仅用于可信测试环境，内核未做 Secure Boot 签名。</p><button class="primary" id="save">开始编译</button>',
   );
+  if (typeof pinned === "string") $("ksnapshot").value = pinned;
   $("dialogContent").insertAdjacentHTML(
     "beforeend",
     '<label><input type="checkbox" id="linkBuild"> 成功后派生镜像</label><div id="chainOpts" hidden><select id="baseFrom">' +
       baseOptions() +
-      '</select><input id="nextImage" placeholder="新镜像版本">' +
+      '</select><input id="nextImage" maxlength="64" placeholder="派生镜像版本，留空自动生成">' +
       routing() +
       "</div>",
   );
@@ -68,6 +82,8 @@ async function compileForm() {
     };
     if ($("linkBuild").checked) {
       if (!$("baseFrom").value) throw Error("先完整构建冻结基础镜像");
+      if ($("nextImage").value.trim() && !checkImageVersion($("nextImage")))
+        return;
       values.derive = {
         arch: "amd64",
         parent: $("baseFrom").value,

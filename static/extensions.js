@@ -362,7 +362,7 @@ async function kernelPage(root) {
       return;
     }
     root.innerHTML =
-      '<div class="toolbar kernelbar"><strong></strong><button class="save primary">保存快照</button><button class="commit">多文件提交</button><button class="compile">编译</button><button class="find">查找</button><button class="go">跳行</button><button class="diff">查看差异</button><select class="history"></select><button class="one">恢复文件</button><button class="all danger">恢复全部</button></div><div class="panes"><div class="explorer"><div class="lookup"><input placeholder="文件名或代码" value="sd.c"><button class="names">文件</button><button class="code">代码</button></div><div class="toolbar"><button class="tree">目录树</button><button class="changed"></button></div><div class="toolbar"><button class="recent">最近与收藏</button><button class="symbols">符号</button><button class="star"></button></div><div class="files"></div></div><div class="source"><div class="docTabs"></div><div class="filename">选择左侧文件，或搜索 sd_probe</div><div class="cmHost"></div></div></div>';
+      '<div class="toolbar kernelbar"><strong></strong><button class="save primary">提交文件</button><button class="commit">多文件提交</button><button class="compile">编译</button><button class="find">查找</button><button class="go">跳行</button><button class="diff">与基线比较</button></div><div class="panes"><div class="explorer"><div class="lookup"><input placeholder="文件名或代码" value="sd.c"><button class="names">文件</button><button class="code">代码</button></div><div class="toolbar"><button class="tree">目录树</button><button class="gitTree">Git 树</button><button class="changed"></button></div><div class="toolbar"><button class="recent">最近与收藏</button><button class="symbols">符号</button><button class="star"></button></div><div class="files"></div></div><div class="source"><div class="docTabs"></div><div class="filename">选择左侧文件，或搜索 sd_probe</div><div class="cmHost"></div></div></div>';
     const recentKey = "pxe-recent",
       starKey = "pxe-stars";
     const items = (k) => JSON.parse(localStorage.getItem(k) || "[]");
@@ -372,8 +372,7 @@ async function kernelPage(root) {
         : "从左侧打开源码文件";
       el(".save").disabled = !tabs.get(path)?.dirty || saving;
       el(".commit").disabled = !dirty() || saving;
-      el(".one").disabled =
-        el(".symbols").disabled =
+      el(".symbols").disabled =
         el(".star").disabled =
         el(".find").disabled =
         el(".go").disabled =
@@ -418,7 +417,7 @@ async function kernelPage(root) {
       }
       title();
     }
-    async function open(name, line) {
+    async function open(name, line, historical) {
       if (tabs.has(name)) return activate(name, line);
       const data = await call("read", { path: name });
       if (disposed) return;
@@ -440,10 +439,11 @@ async function kernelPage(root) {
       el(".cmHost").append(host);
       const t = { host, tab, base: data.text, dirty: false };
       tabs.set(name, t);
-      t.editor = openCode(host, data.text, () => {
+      t.editor = openCode(host, historical ?? data.text, () => {
         t.dirty = t.editor.value() !== t.base;
         title();
       });
+      t.dirty = t.editor.value() !== t.base;
       localStorage[recentKey] = JSON.stringify(
         [name, ...items(recentKey).filter((v) => v !== name)].slice(0, 20),
       );
@@ -556,24 +556,9 @@ async function kernelPage(root) {
     }
     function sync() {
       el(".kernelbar strong").textContent =
-        info.base.split("\n")[0] + " · " + info.history[0][0].slice(0, 8);
-      el(".kernelbar strong").title = info.base;
+        (info.branch || "分离 HEAD") + " · " + info.history[0][0].slice(0, 8);
+      el(".kernelbar strong").title = info.base + " · " + info.history[0][0];
       el(".changed").textContent = "仅改动 (" + info.changed.length + ")";
-      el(".history").innerHTML =
-        '<option value="baseline">原始基线</option>' +
-        info.history
-          .slice(1)
-          .map(
-            ([hash, date, msg]) =>
-              '<option value="' +
-              hash +
-              '">' +
-              hash.slice(0, 8) +
-              " · " +
-              esc(date + " " + msg) +
-              "</option>",
-          )
-          .join("");
       title();
     }
     async function commit(names, message, compile = false) {
@@ -585,7 +570,26 @@ async function kernelPage(root) {
       saving = true;
       title();
       try {
-        const result = await call("save-many", { files, message, head });
+        if (!info.branch) {
+          const name = prompt("当前为分离 HEAD，请为修改新建分支");
+          if (!name) return;
+          info.branch = (
+            await call("ref", {
+              action: "new",
+              name,
+              head,
+              branch: "",
+              rev: head,
+            })
+          ).branch;
+          sync();
+        }
+        const result = await call("save-many", {
+          files,
+          message,
+          head,
+          branch: info.branch,
+        });
         if (disposed) return;
         head = result.head;
         for (const f of files) {
@@ -595,13 +599,14 @@ async function kernelPage(root) {
         }
         info = await call("status");
         sync();
-        await tree();
+        if (el(".gitGraph")) await showGraph();
+        else await tree();
         if (compile) {
           if (dirty())
             throw Error("已提交所选文件。请先处理其他未提交内容再编译");
           if (info.history[0][0] !== head)
             throw Error("快照已变化，请在编译页选择刚提交的版本");
-          await compileForm();
+          await compileForm(head);
         }
       } finally {
         saving = false;
@@ -610,7 +615,7 @@ async function kernelPage(root) {
     }
     const save = safe(async () => {
       if (!tabs.get(path)?.dirty) return;
-      const message = prompt("快照说明", "修改 " + path);
+      const message = prompt("提交说明", "修改 " + path);
       if (message !== null) await commit([path], message);
     });
     function selectCommit() {
@@ -719,21 +724,26 @@ async function kernelPage(root) {
           .join("\n") +
         "</pre>";
       return (
-        '<div class="splitPatch"><b>所选历史版本</b><b>当前快照</b>' +
+        '<div class="splitPatch"><b>比较起点</b><b>比较终点</b>' +
         pane(left) +
         pane(right) +
         "</div>"
       );
     }
-    async function compare(file) {
+    async function compare(file, rev = "baseline", to = null) {
       if (dirty()) throw Error("请先提交修改再比较 Git 快照");
       const data = await call("diff", {
-        rev: el(".history").value,
+        rev,
+        to,
         path: file,
       });
       modal(
         "<h2>版本差异 · " +
           esc(file || "全部文件") +
+          " · " +
+          rev.slice(0, 9) +
+          " → " +
+          (to || "HEAD").slice(0, 9) +
           '</h2><div class="toolbar"><button id="unified">统一视图</button><button id="side">左右对比</button><button id="scope">' +
           (file ? "所有文件" : "仅当前文件") +
           '</button></div><div class="patch"></div>' +
@@ -742,7 +752,7 @@ async function kernelPage(root) {
       );
       const patch = document.querySelector(".patch");
       $("scope").disabled = !path;
-      $("scope").onclick = safe(() => compare(file ? "" : path));
+      $("scope").onclick = safe(() => compare(file ? "" : path, rev, to));
       $("unified").onclick = () =>
         (patch.innerHTML = data.text
           ? "<pre>" +
@@ -778,39 +788,77 @@ async function kernelPage(root) {
       $("unified").click();
     }
     el(".diff").onclick = safe(() => compare(""));
-    function restore(all) {
-      return safe(async () => {
-        const h = el(".history");
-        if (
-          (saving || dirty()
-            ? (alert("恢复前请先提交修改，或关闭未保存的标签"), true)
-            : false) ||
-          !confirm(
-            "确认将 " +
-              (all ? "所有源码" : path) +
-              " 恢复到 " +
-              h.selectedOptions[0].text +
-              "？",
-          )
-        )
+    async function showGraph(limit = 150, selected) {
+      const seq = ++epoch,
+        g = await call("graph", { limit });
+      if (disposed || seq !== epoch) return;
+      drawGit(el(".files"), g, selected, async (action, rev, name = "", to) => {
+        if (action === "more")
+          return showGraph(Math.min(5000, limit + 150), rev);
+        if (action === "refresh") return showGraph(limit);
+        if (action === "compare") return compare("", rev, to || g.head);
+        if (action === "build") return compileForm(rev);
+        if (action === "info") {
+          const row = g.rows.find((r) => r.id === rev),
+            d = await call("inspect", { rev });
+          modal(
+            "<h2>提交详情</h2><p>" +
+              esc(row.subject) +
+              "</p><p>" +
+              esc(row.author + " · " + row.date) +
+              "</p><code>" +
+              rev +
+              "</code><p>父提交 " +
+              (row.parents.join(" · ") || "无") +
+              "</p><p>" +
+              esc(
+                g.kernels
+                  .filter((k) => k.revision === rev)
+                  .map((k) => "K" + k.id + " " + k.name + " · " + k.status)
+                  .join(" / "),
+              ) +
+              "</p><h3>相对第一父提交的文件变化 · " +
+              d.count +
+              "</h3><pre>" +
+              esc(d.paths.join("\n")) +
+              (d.count > 500 ? "\n仅显示前 500 项" : "") +
+              "</pre>",
+            true,
+          );
           return;
-        const restorePath = path;
+        }
+        if (saving || dirty()) throw Error("请先提交修改或关闭已修改的标签");
+        if (
+          (head && head !== g.head) ||
+          info.history[0][0] !== g.head ||
+          info.branch !== g.branch
+        )
+          throw Error("工作区已变化，请刷新页面");
+        const keep = path;
         saving = true;
         root.inert = true;
         try {
-          const restored = await call("restore", {
-            rev: h.value,
-            head: head || info.history[0][0],
-            path: all ? "" : path,
+          if (action === "take") {
+            if (!keep) throw Error("请先在目录树中打开文件");
+            const old = await call("historical", { rev, path: keep });
+            if (old.head !== g.head) throw Error("源码已变化，请刷新");
+            closeTab(keep, true);
+            await open(keep, null, old.text);
+            return;
+          }
+          await call("ref", {
+            action,
+            rev,
+            name,
+            head: g.head,
+            branch: g.branch,
           });
-          if (all) {
-            for (const n of [...tabs.keys()]) closeTab(n, true);
-          } else closeTab(restorePath, true);
-          head = restored.head;
+          for (const n of [...tabs.keys()]) closeTab(n, true);
           info = await call("status");
+          head = info.history[0][0];
           sync();
-          await tree();
-          if (restorePath) await open(restorePath);
+          await showGraph(limit);
+          if (keep) await open(keep);
         } finally {
           saving = false;
           root.inert = false;
@@ -818,11 +866,10 @@ async function kernelPage(root) {
         }
       });
     }
+    el(".gitTree").onclick = safe(() => showGraph());
     root.openFile = open;
     root.dirty = dirty;
-    el(".compile").onclick = safe(compileForm);
-    el(".one").onclick = restore(false);
-    el(".all").onclick = restore(true);
+    el(".compile").onclick = safe(() => compileForm(info.history[0][0]));
     sync();
     await tree();
   }

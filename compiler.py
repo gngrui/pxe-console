@@ -140,7 +140,7 @@ class Compiler:
                 raise ValueError("请先导入内核源码")
             rev = self.kernel.revision(b["revision"])
             if rev == "baseline":
-                rev = self.kernel.git("rev-parse", "baseline").decode().strip()
+                rev = self.kernel.git("rev-parse", "baseline^{commit}").decode().strip()
             jobs = int(b.get("jobs", 3))
             if not 1 <= jobs <= 4:
                 raise ValueError("并发数必须是 1–4")
@@ -171,11 +171,11 @@ class Compiler:
                 "INSERT INTO kernels(name,revision,mode,jobs,status,created) VALUES(?,?,?,?,'building',?)",
                 (name, rev, mode, jobs, time.time()),
             ).lastrowid
+            if b.get("derive"):
+                self.reserve(c, b["derive"], num)
             folder = self.folder(num)
             folder.mkdir(exist_ok=True)
             (folder / "input.config").write_text(config)
-            if b.get("derive"):
-                self.reserve(c, b["derive"], num)
             if busy_other(c, num):
                 c.execute("UPDATE kernels SET status='queued' WHERE id=?", (num,))
                 return dict(id=num)

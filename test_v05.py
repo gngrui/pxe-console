@@ -59,7 +59,8 @@ def test(d):
     new = op("save", path=file, head=head, text="hello\n")["head"]
     reject(lambda: op("save", path=file, head=head, text="stale"))
     assert op("status")["changed"] == [file] and "+hello" in op("diff")["text"]
-    op("restore", path=file, head=new)
+    reject(lambda:op("restore", path=file, head=new))
+    op("restore",head=new)
     assert not op("status")["changed"]
     op("restore", head=op("status")["history"][0][0], rev=new)
     assert op("read", path=file)["text"] == "hello\n"
@@ -187,7 +188,10 @@ def browser(d):
             p.click(".diff")
             assert "log sd probe" in p.inner_text(".patch")
             p.click("#closeModal")
-            p.click(".one")
+            p.click(".gitTree")
+            p.locator(".gitNode").last.click()
+            p.click("[data-git=take]")
+            p.click(".save")
             p.wait_for_function(
                 "document.querySelector('.changed').textContent.includes('(0)')"
             )

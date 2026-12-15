@@ -886,3 +886,23 @@ nav details button{padding-left:19px;min-height:29px}
 .rfForm label{margin:0;flex:1;min-width:170px}
 .rfForm input:not([type=checkbox]){display:block;margin-top:4px;width:100%}
 .rfForm #rfStatus{color:#175588}
+
+/* Kernel Git history */
+.explorer:has(.gitGraph){min-width:min(340px,48vw)}
+.files:has(.gitGraph){flex:1;min-height:0}
+.explorer:has(.gitGraph) .gitTree,.files .gitGraph button:hover{background:#e7f2fc;border-color:#93bddd}
+.gitTools{position:sticky;top:0;background:#f6f7f9;padding:7px;border-bottom:1px solid var(--line)}
+.gitTools>div{display:flex;gap:5px;margin-bottom:5px}
+.gitTools select,.gitGraph .gitTools button{min-width:0;flex:auto;padding:3px 5px;font-size:13px;height:28px;text-align:center}
+.gitTools select{max-width:78%;width:0;flex:1}
+.gitGraph .gitTools button{background:linear-gradient(white,#eee);border:1px solid #abb4bd}
+.gitTools small,.gitNode span span{color:#50647a;font-size:12px}
+.gitGraph button.gitNode{display:flex;align-items:center;gap:6px;border:0;border-bottom:1px solid #e0e5ec;width:100%;padding:0 7px;height:51px;border-radius:0}
+.gitNode svg{flex:none}
+.gitNode span,.gitNode strong{display:block;overflow:hidden;text-overflow:ellipsis;min-width:0;white-space:nowrap;line-height:21px}
+.gitNode strong{font-size:13px;font-weight:500}
+.gitNode b{background:#dbebf5;color:#184c73;padding:1px 4px}
+.gitGraph button.gitNode.picked{background:#d9ecff;box-shadow:inset 3px 0 #1266ac}
+.gitTools>div:first-child button{flex:none}
+.gitTools>div:first-child select{max-width:none}
+.gitTools>div:last-of-type select{min-width:88px}

@@ -1,19 +1,28 @@
-# PXE Fleet 管理控制台 0.10.1
+# PXE Fleet 管理控制台 0.11.0
 
-## 从 v0.9.x 或 v0.10.0 升级
+## 内核管理 → Git 树
+
+- 单击选中提交，右侧仍是工作区。双击看作者、父提交、改动文件和关联内核。选中后可直接编译，构建任务固定完整提交 ID。
+- 「切换到提交」使用 git switch --detach，保留所有原分支。要继续修改可以从该点新建分支，或在首次提交时按提示创建。要回到原分支，从左上角选择 main 或之前的分支。
+- 「取出当前文件」只把所选提交中的文件内容放入已打开的编辑器。关闭并放弃可撤销，提交后才生成新哈希。旧的恢复记录保留。
+- 「更多操作」可标记比较起点、切换选中行与起点比较，也可以管理标签、重命名分支、删除已合并的分支、合并、拣选或反向提交。合并冲突自动中止。合并提交的详情按第一父提交比较。
+- 管理端共用一个工作区。未提交编辑只在当前浏览器，切换前请处理。仅提供本地 Git 常用操作。远程同步、变基、冲突手动解决等请在没有后台任务且服务已停止时通过服务器 Git CLI 操作。保留 baseline 标签及历史构建依赖的提交。
+
+
+## 从 v0.10.x 升级
 
 先提交编辑内容，等待构建及远程任务结束。服务重启会断开现有网页 SSH 会话。Windows PowerShell 执行
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.10.1.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.11.0.zip" geng@192.168.254.10:/home/geng/
 ssh geng@192.168.254.10
 ```
 
 PXE 虚拟机执行
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.10.1.zip -d /home/geng/PXE-Fleet-v0.10.1 &&
-sudo bash /home/geng/PXE-Fleet-v0.10.1/pxe-console/upgrade.sh &&
+unzip -o /home/geng/PXE-Fleet-v0.11.0.zip -d /home/geng/PXE-Fleet-v0.11.0 &&
+sudo bash /home/geng/PXE-Fleet-v0.11.0/pxe-console/upgrade.sh &&
 sudo systemctl is-active pxe-console
 ```
 
@@ -57,7 +66,7 @@ sudo systemctl is-active pxe-console
 - 在内核管理同时打开多个文件，切换标签保留编辑、选区、滚动和撤销历史。圆点代表尚未提交。关闭标签、退出和刷新时注意未提交内容，草稿不会跨刷新保存。
 - Ctrl+S 提交当前文件，Ctrl+Shift+S 选择多个文件合并为一个 Git 快照。提交后可打开编译窗口，仍需确认编译配置。每批最多 64 个文件，每个文件 2 MiB，整个请求上限 16 MiB。Git HEAD 变化会拒绝过期提交。
 - Ctrl+P 查文件、Ctrl+Shift+F 搜索已提交源码，输入后回车。Ctrl+F / Ctrl+H 打开查找替换面板，Ctrl+G 跳行。符号列表使用当前文件的 C/C++ 语法树，复杂预处理宏可能无法识别。最近与收藏按浏览器保存文件路径。
-- 查看差异支持统一或左右并排、全部文件或当前文件。比较的是选中历史快照与当前 Git 快照，最多展示 2 MiB。恢复文件和恢复全部前先处理未提交修改。
+- 比较支持统一或左右并排、全部文件或当前文件。最多展示 2 MiB。操作前请先处理未提交修改。
 - 其余镜像和分发功能见 [v0.7 验证指南](docs/v0.7.md)。以下为历史版本说明，升级请以上述 v0.8 命令为准。
 
 面向隔离的硬件实验网。Python 3 + python3-websockets + SQLite + 原生 HTML/CSS/JS；管理端需要 root（运行 live-build），无 Node/npm 或 Python pip 运行依赖。现有 DHCP/TFTP/Nginx 不需重建。
@@ -110,7 +119,7 @@ dpkg-query -W -f='${Package} ${Version} ${source:Package} ${source:Version}\n' "
 
 - 文件搜索可输入 sd.c，代码搜索可输入 sd_probe。最多列出 100 个匹配。支持树形目录浏览、行号、查找、跳行、Ctrl+S 保存。只编辑已有普通 UTF-8 文本文件，单文件至多 2 MiB。跳过符号链接和 Git 内部目录。
 - 保存时创建 Git 提交。切换应用内部页面保留编辑器，刷新网页或退出前务必保存。多人操作发生冲突时，先复制自己的内容再打开最新文件。
-- 「仅改动」以原始基线为准。「查看差异」比较所选历史与当前已保存版本，最多显示 2 MiB。下拉框提供原始基线及最近 100 个提交中的历史版本。「恢复文件」和「恢复全部」会将恢复结果记录为新提交，旧提交仍可追溯。
+- 「仅改动」以原始基线为准。Git 树默认加载 150 条，可追加至 5000 条。
 - 编辑器 JavaScript 已本地打包，不依赖 CDN。重建时进入 editor 运行 npm ci 和 npm run build，第三方许可在 static/LICENSE-editor。
 
 ### 按架构维护构建清单
