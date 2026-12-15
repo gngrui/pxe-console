@@ -199,7 +199,7 @@ async function image(importing, chosen = 0, parent = "") {
                 ">K" +
                 k.id +
                 " · " +
-                esc(k.name + " · " + k.release) +
+                esc(k.name + " · " + k.release + " · " + shortGit(k.revision)) +
                 "</option>",
             )
             .join("")
@@ -256,6 +256,7 @@ async function image(importing, chosen = 0, parent = "") {
   }
   $("save").onclick = () => {
     const body = { arch: $("arch").value, version: $("ver").value.trim() };
+    if (!checkImageVersion($("ver"))) return;
     if (!importing) {
       for (const k of ["apt", "local"])
         body[k] = Array.from(
@@ -362,7 +363,7 @@ async function kernelPage(root) {
       return;
     }
     root.innerHTML =
-      '<div class="toolbar kernelbar"><strong></strong><button class="save primary">保存快照</button><button class="commit">多文件提交</button><button class="compile">编译</button><button class="find">查找</button><button class="go">跳行</button><button class="diff">查看差异</button><select class="history"></select><button class="one">恢复文件</button><button class="all danger">恢复全部</button></div><div class="panes"><div class="explorer"><div class="lookup"><input placeholder="文件名或代码" value="sd.c"><button class="names">文件</button><button class="code">代码</button></div><div class="toolbar"><button class="tree">目录树</button><button class="changed"></button></div><div class="toolbar"><button class="recent">最近与收藏</button><button class="symbols">符号</button><button class="star"></button></div><div class="files"></div></div><div class="source"><div class="docTabs"></div><div class="filename">选择左侧文件，或搜索 sd_probe</div><div class="cmHost"></div></div></div>';
+      '<div class="toolbar kernelbar"><strong></strong><button class="save primary">保存快照</button><button class="commit">多文件提交</button><button class="compile">编译</button><button class="find">查找</button><button class="go">跳行</button><button class="diff">查看差异</button><span>对比 / 恢复至</span><select class="history"></select><button class="one">恢复文件</button><button class="all danger">恢复全部</button></div><div class="panes"><div class="explorer"><div class="lookup"><input placeholder="文件名或代码" value="sd.c"><button class="names">文件</button><button class="code">代码</button></div><div class="toolbar"><button class="tree">目录树</button><button class="changed"></button></div><div class="toolbar"><button class="recent">最近与收藏</button><button class="symbols">符号</button><button class="star"></button></div><div class="files"></div></div><div class="source"><div class="docTabs"></div><div class="filename">选择左侧文件，或搜索 sd_probe</div><div class="cmHost"></div></div></div>';
     const recentKey = "pxe-recent",
       starKey = "pxe-stars";
     const items = (k) => JSON.parse(localStorage.getItem(k) || "[]");
@@ -555,20 +556,29 @@ async function kernelPage(root) {
         );
     }
     function sync() {
+      const describe = (id) =>
+        shortGit(id) +
+        (info.builds?.[id]?.length
+          ? " → " + info.builds[id].map((n) => "K" + n).join(", ")
+          : "");
       el(".kernelbar strong").textContent =
-        info.base.split("\n")[0] + " · " + info.history[0][0].slice(0, 8);
-      el(".kernelbar strong").title = info.base;
+        "当前源码 · " + describe(info.history[0][0]);
+      el(".kernelbar strong").title =
+        info.base + "\n当前源码 " + info.history[0][0];
       el(".changed").textContent = "仅改动 (" + info.changed.length + ")";
       el(".history").innerHTML =
-        '<option value="baseline">原始基线</option>' +
+        '<option value="baseline">原始基线 · ' +
+        describe(info.baseline) +
+        "</option>" +
         info.history
-          .slice(1)
+          .filter(([hash]) => hash !== info.baseline)
           .map(
             ([hash, date, msg]) =>
               '<option value="' +
               hash +
               '">' +
-              hash.slice(0, 8) +
+              (hash === info.history[0][0] ? "当前 · " : "") +
+              describe(hash) +
               " · " +
               esc(date + " " + msg) +
               "</option>",
@@ -601,7 +611,7 @@ async function kernelPage(root) {
             throw Error("已提交所选文件。请先处理其他未提交内容再编译");
           if (info.history[0][0] !== head)
             throw Error("快照已变化，请在编译页选择刚提交的版本");
-          await compileForm();
+          await compileForm(head);
         }
       } finally {
         saving = false;

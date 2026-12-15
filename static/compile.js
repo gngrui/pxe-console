@@ -8,7 +8,66 @@ const buildLabels = {
   interrupted: "已中断",
   canceled: "已取消",
 };
-async function compileForm() {
+const shortGit = (hash) => String(hash || "").slice(0, 12);
+function checkImageVersion(input) {
+  const ok = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(input.value.trim());
+  input.setCustomValidity(
+    ok
+      ? ""
+      : "镜像版本应为 1–64 位，首位为英文字母或数字，仅可使用英文字母、数字、点、短横线及下划线。",
+  );
+  input.oninput = () => input.setCustomValidity("");
+  if (!ok) input.reportValidity();
+  return ok;
+}
+async function kernelOrigin(row) {
+  let info;
+  try {
+    info = await api("kernel/origin", { rev: row.revision });
+  } catch (e) {
+    return modal(
+      "<h2>K" +
+        row.id +
+        " · 源码来源</h2><p>记录的提交</p><code>" +
+        esc(row.revision) +
+        "</code><p>当前源码仓库中无法核对该提交。</p><p>" +
+        esc(e.message) +
+        "</p>",
+    );
+  }
+  const label = info.revision === info.head ? "当前源码" : "历史快照";
+  modal(
+    "<h2>K" +
+      row.id +
+      " · " +
+      esc(row.name) +
+      " · 源码来源</h2><div class='origin102'><strong>" +
+      label +
+      (info.revision === info.baseline ? " · 原始基线" : "") +
+      "</strong><p>" +
+      esc(info.date + " · " + info.subject) +
+      "</p>" +
+      table(
+        ["项目", "完整 Git 提交"],
+        [
+          ["编译使用", info.revision],
+          ["父提交", info.parent || "无"],
+          ["原始基线", info.baseline],
+          ["当前源码", info.head],
+        ].map(([key, value]) => tr([key, "<code>" + esc(value) + "</code>"])),
+      ) +
+      "<h3>相对原始基线修改的文件（" +
+      info.count +
+      "）</h3>" +
+      (info.count > 500 ? "仅列出前 500 个文件" : "") +
+      (info.count
+        ? "<pre>" + esc(info.paths.join("\n")) + "</pre>"
+        : "无文件差异") +
+      "</div>",
+    true,
+  );
+}
+async function compileForm(pinned) {
   const [src, settings] = await Promise.all([
     api("kernel/status", {}),
     compilation("list"),
@@ -16,22 +75,33 @@ async function compileForm() {
   if (!src.ready) throw Error("请先在内核管理页导入 Debian 源码");
   if (workspaces.kernel?.dirty?.()) throw Error("请先保存当前编辑的源码");
 
+  if (typeof pinned === "string" && src.history[0][0] !== pinned)
+    throw Error("当前源码已更新，请重新核对提交");
   const opts = src.history
     .map(
       ([hash, day, msg]) =>
         '<option value="' +
         hash +
         '">' +
-        hash.slice(0, 9) +
+        (hash === src.history[0][0] ? "当前 · " : "") +
+        (hash === src.baseline ? "原始基线 · " : "") +
+        shortGit(hash) +
         " · " +
         esc(day + " " + msg) +
         "</option>",
     )
     .join("");
   modal(
-    '<h2>编译内核 · amd64</h2><label>版本名称</label><input id="kname" maxlength="64" placeholder="例如 scsi-debug-01"><label>源码快照</label><select id="ksnapshot">' +
+    '<h2>编译内核 · amd64</h2><label>内核名称（支持中文，内核版本由系统生成）</label><input id="kname" maxlength="64" placeholder="例如 scsi-debug-01"><label>源码快照</label><select id="ksnapshot">' +
       opts +
-      '<option value="baseline">原始基线</option></select>' +
+      (src.history.some(([id]) => id === src.baseline)
+        ? ""
+        : '<option value="' +
+          src.baseline +
+          '">原始基线 · ' +
+          shortGit(src.baseline) +
+          "</option>") +
+      '</select><small id="snapFull"></small>' +
       '<label>配置来源</label><select id="kpreset"><option value="">上传目标 Live 系统的配置文件</option>' +
       settings.configs
         .map(
@@ -51,10 +121,13 @@ async function compileForm() {
     "beforeend",
     '<label><input type="checkbox" id="linkBuild"> 成功后派生镜像</label><div id="chainOpts" hidden><select id="baseFrom">' +
       baseOptions() +
-      '</select><input id="nextImage" placeholder="新镜像版本">' +
+      '</select><label>派生镜像版本（选填）</label><input id="nextImage" maxlength="64" placeholder="留空自动生成，例如 kernel-K3"><small>示例 v0.10-scsi-01，允许英文字母、数字、点、短横线和下划线。</small>' +
       routing() +
       "</div>",
   );
+  $("ksnapshot").onchange = () =>
+    ($("snapFull").textContent = "Git " + $("ksnapshot").value);
+  $("ksnapshot").onchange();
   $("linkBuild").onchange = () =>
     ($("chainOpts").hidden = !$("linkBuild").checked);
   $("kpreset").onchange = () => ($("kfile").hidden = !!$("kpreset").value);
@@ -68,6 +141,8 @@ async function compileForm() {
     };
     if ($("linkBuild").checked) {
       if (!$("baseFrom").value) throw Error("先完整构建冻结基础镜像");
+      if ($("nextImage").value.trim() && !checkImageVersion($("nextImage")))
+        return;
       values.derive = {
         arch: "amd64",
         parent: $("baseFrom").value,
@@ -144,7 +219,13 @@ function buildPage(root) {
               "K" + row.id,
               esc(row.name),
               esc(row.release || "—"),
-              row.revision.slice(0, 10),
+              '<button data-origin="' +
+                row.id +
+                '" title="' +
+                esc(row.revision) +
+                ' · 查看源码来源"><code>' +
+                esc(shortGit(row.revision)) +
+                "</code></button>",
               (row.mode === "full" ? "完整" : "增量") + " × " + row.jobs,
               esc(buildLabels[row.status] || row.status),
               Math.max(
@@ -174,6 +255,10 @@ function buildPage(root) {
           if (Number(b.dataset.info) === selectedId)
             b.closest("tr").classList.add("chosen");
           b.onclick = safe(async () => {
+            if (b.dataset.origin)
+              return kernelOrigin(
+                data.rows.find((r) => r.id === Number(b.dataset.origin)),
+              );
             if (b.dataset.info) return root.load(Number(b.dataset.info));
             if (b.dataset.live) return image(false, Number(b.dataset.live));
             const cancel = !!b.dataset.cancel,
@@ -214,8 +299,7 @@ function buildPage(root) {
               const src = await api("kernel/status", {});
               if (src.history[0][0] !== current.revision)
                 throw Error(
-                  "当前源码已变化，请先核对快照 " +
-                    current.revision.slice(0, 10),
+                  "当前源码已变化，请先核对快照 " + shortGit(current.revision),
                 );
               gotoPage("kernel");
               const k = workspaces.kernel;

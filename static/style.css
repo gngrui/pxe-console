@@ -886,3 +886,8 @@ nav details button{padding-left:19px;min-height:29px}
 .rfForm label{margin:0;flex:1;min-width:170px}
 .rfForm input:not([type=checkbox]){display:block;margin-top:4px;width:100%}
 .rfForm #rfStatus{color:#175588}
+.origin102 code,#snapFull{font:13px Consolas,monospace;overflow-wrap:anywhere}
+#snapFull{display:block;margin:4px 0;color:#405474}
+.origin102 pre{overflow:auto;max-height:30vh}
+.klist [data-origin]{color:#075d9d;text-decoration:underline;background:transparent;border-color:transparent;padding:1px 2px}
+.klist .chosen [data-origin]{color:white}

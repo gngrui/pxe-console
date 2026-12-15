@@ -228,6 +228,7 @@ class Kernel:
                         .splitlines()
                     )
                     result.update(
+                        baseline=self.git("rev-parse", "baseline^{commit}").decode().strip(),
                         history=[x.split("\t", 2) for x in history],
                         base=self.git("log", "-1", "--format=%B", "baseline")
                         .decode()
@@ -326,6 +327,18 @@ class Kernel:
                 return [dict(path=n) for n in names if text.lower() in n.lower()][:100]
             head = self.git("rev-parse", "HEAD").decode().strip()
             rev = self.revision(b.get("rev", "baseline"))
+            if op == "origin":
+                baseline = self.git("rev-parse", "baseline^{commit}").decode().strip()
+                if rev == "baseline":
+                    rev = baseline
+                parent, date, subject = self.git(
+                    "show", "-s", "--format=%P%x09%as%x09%s", rev
+                ).decode().rstrip("\n").split("\t", 2)
+                paths = self.git("diff", "--name-only", "-z", baseline, rev, "--").decode(
+                    errors="replace"
+                ).split("\0")[:-1]
+                return dict(revision=rev, parent=parent, date=date, subject=subject,
+                            head=head, baseline=baseline, count=len(paths), paths=paths[:500])
             if op == "read":
                 p = self.file(path)
                 if p.stat().st_size > LIMIT:

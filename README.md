@@ -1,23 +1,33 @@
-# PXE Fleet 管理控制台 0.10.1
+# PXE Fleet 管理控制台 0.10.2
 
-## 从 v0.9.x 或 v0.10.0 升级
+## 从 v0.9.x、v0.10.0 或 v0.10.1 升级
 
 先提交编辑内容，等待构建及远程任务结束。服务重启会断开现有网页 SSH 会话。Windows PowerShell 执行
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.10.1.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.10.2.zip" geng@192.168.254.10:/home/geng/
 ssh geng@192.168.254.10
 ```
 
 PXE 虚拟机执行
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.10.1.zip -d /home/geng/PXE-Fleet-v0.10.1 &&
-sudo bash /home/geng/PXE-Fleet-v0.10.1/pxe-console/upgrade.sh &&
+unzip -o /home/geng/PXE-Fleet-v0.10.2.zip -d /home/geng/PXE-Fleet-v0.10.2 &&
+sudo bash /home/geng/PXE-Fleet-v0.10.2/pxe-console/upgrade.sh &&
 sudo systemctl is-active pxe-console
 ```
 
 升级后 Ctrl+F5。升级会备份程序及数据库，手工改动请先另存。Git bundle 不包含厂商 DEB。
+
+## v0.10.2 内核编译与来源核对
+
+从 v0.10.1 更新只需升级管理端并 Ctrl+F5 刷新。无需重建 Agent、镜像或已有内核。建议等待构建队列清空再执行升级。
+
+- 单独编译只需填写内核名称，支持中文。实际内核 release 仍由编译器生成。
+- 勾选成功后派生镜像时，必须选择冻结基线。派生镜像版本可留空，按编译编号生成 kernel-K编号。手动填写时使用 1–64 位英文字母、数字、点、下划线或短横线，以字母或数字开头。
+- 管理页标题是当前源码，下拉框用于比较和恢复。编译时以编译窗口的源码快照为准，默认当前提交。界面统一显示前 12 位，后台使用完整提交。
+- 点击内核编译列表里的 Git 快照，核对编译提交、直接父提交、原始基线、当前源码和相对基线改动的文件。历史仓库缺失时仅显示记录中的提交。源码管理页的 K 编号对应此提交编译成功且仍保留的内核。
+- 编译编号、内核 release、镜像版本、镜像文件指纹与 Git 提交分别标识不同对象。
 
 ## v0.10.1 使用与实机验收
 

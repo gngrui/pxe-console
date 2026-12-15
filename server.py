@@ -90,11 +90,11 @@ with db() as c:
 builder = compiler.Compiler(DATA, kernel, db, DEMO)
 
 
-def slug(s):
+def slug(s, field="镜像版本"):
     if not isinstance(s, str) or not re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", s
     ):
-        raise ValueError("版本格式非法")
+        raise ValueError(f"{field}应为 1–64 位，以英文字母或数字开头，可包含点、短横线和下划线，例如 v0.10-test")
     return s
 
 
@@ -129,13 +129,16 @@ def boot(a, q=None):
 def reserve(c, b, dependency=None):
     a = b["arch"]
     archdir(a)
-    v = slug(b["version"])
+    version = b.get("version", "")
+    if dependency and isinstance(version, str) and not version.strip():
+        version = f"kernel-K{dependency}"
+    v = slug(version, "派生镜像版本" if dependency else "镜像版本")
     if DEMO:
         raise ValueError("演示模式不构建镜像")
     if c.execute(
         "SELECT 1 FROM images WHERE arch=? AND version=?", (a, v)
     ).fetchone() or ready(a, v):
-        raise ValueError("版本已存在")
+        raise ValueError(f"镜像版本 {v} 已存在，请更换镜像版本")
     parent = b.get("parent")
     kid = dependency or int(b.get("kernel_id") or 0) or None
     if not dependency:
@@ -146,7 +149,7 @@ def reserve(c, b, dependency=None):
     if parent:
         row = c.execute(
             "SELECT * FROM images WHERE arch=? AND version=? AND status='ready' AND kind='base'",
-            (a, slug(parent)),
+            (a, slug(parent, "基础镜像版本")),
         ).fetchone()
         if not row or not row["digest"] or not kid or a != "amd64":
             raise ValueError("需要冻结基础镜像及自编内核")
@@ -586,7 +589,13 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/compile/") and post:
                 return self.send(builder.handle(path.split("/")[-1], b))
             if path.startswith("/api/kernel/") and post:
-                return self.send(kernel.handle(path.split("/")[-1], b))
+                result = kernel.handle(path.split("/")[-1], b)
+                if path == "/api/kernel/status" and result.get("ready"):
+                    builds = {}
+                    for row in query("SELECT id,revision FROM kernels WHERE status='ready' ORDER BY id"):
+                        builds.setdefault(row["revision"], []).append(row["id"])
+                    result["builds"] = builds
+                return self.send(result)
             if path == "/api/image-packages" and not post:
                 a = q["arch"][0]
                 v = slug(q["version"][0])
@@ -659,7 +668,7 @@ class Handler(BaseHTTPRequestHandler):
                     elif op == "clean":
                         if DEMO or compiler.busy(c):
                             raise ValueError("不可清理")
-                        ops.cleanup(ops.WORK / slug(b["name"]))
+                        ops.cleanup(ops.WORK / slug(b["name"], "工作目录名称"))
                     elif op == "unlock":
                         c.execute(
                             "UPDATE images SET kind='full' WHERE id=? AND kind='base' AND NOT EXISTS(SELECT 1 FROM images x WHERE x.parent=images.version AND x.status IN ('queued','building'))",
