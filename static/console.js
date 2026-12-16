@@ -203,8 +203,20 @@ function closeSession(s) {
   }
   updateTabs();
 }
+$("clearShell").onclick=()=>active?.term.clear();
+$("localShell").onclick=()=>{
+  const name=prompt("会话名 · 输入已有名称可恢复 tmux 会话","lab"+(serial+1));
+  if(name) ssh("local:"+name);
+};
+$("otherSSH").onclick=()=>{
+  const host=prompt("SSH · 用户名@主机","geng@");
+  if(!host)return;
+  if(!/^[a-z_][a-z0-9_-]*@[a-z0-9][a-z0-9.-]*$/i.test(host))return notice("请输入 用户名@主机");
+  const s=ssh("local:ssh"+Date.now());
+  if(s){s.name=host;s.initial="ssh "+host+"\r";}
+};
 function toggleDock() {
-  if (!sessions.size) return notice("请从设备列表打开 SSH 连接");
+  if (!sessions.size) return ssh("local:main");
   if (dock.hidden) activate(active);
   else dock.hidden = true;
 }
@@ -232,6 +244,7 @@ async function connect(s) {
     };
     ws.onmessage = (e) => {
       const data = new Uint8Array(e.data);
+      if(s.initial){s.term.paste(s.initial.trim());s.initial=null;}
       s.term.write(data, () => {
         if (ws.readyState === 1) ws.send(JSON.stringify({ ack: data.length }));
       });
@@ -251,7 +264,7 @@ async function connect(s) {
   }
 }
 function ssh(id, outputOnly = false) {
-  const d = state.devices?.find((x) => x.id === id);
+  const d = String(id).startsWith("local:") ? {ip:"本地 · "+id.slice(6),serial:"geng"} : state.devices?.find((x) => x.id === id);
   if (!d) return;
   const s = {
     id,
@@ -271,6 +284,7 @@ function ssh(id, outputOnly = false) {
   s.tab.innerHTML = '<button></button><button aria-label="关闭终端">×</button>';
   s.tab.title = (outputOnly ? "任务输出 " : "root@") + d.ip + " / " + d.serial;
   s.label = s.tab.firstChild;
+  s.label.ondblclick = () => {s.name=prompt("标签名称",s.name)||s.name;updateTabs()};
   s.label.onclick = () => activate(s);
   s.tab.lastChild.onclick = () => closeSession(s);
   $("tabs").append(s.tab);

@@ -372,6 +372,14 @@ def terminal(device):
     return bridge.issue((ip, " ".join(key[:2])))
 
 
+def trusted(h):
+    addr = h.client_address[0]
+    if addr in ("127.0.0.1","::1"):
+        return h.headers.get("Host","").split(":")[0] in ("localhost","127.0.0.1")
+    allow = CONF/"management-ips"
+    return allow.is_file() and addr in allow.read_text().split() and h.headers.get("Host","").split(":")[0] == urlsplit(URL).hostname
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, obj, status=200, kind="application/json"):
         b = (
@@ -1110,7 +1118,17 @@ class Handler(BaseHTTPRequestHandler):
                     )
                 return self.send({"ok": True})
             if path == "/api/terminal" and post:
-                return self.send(terminal(b["device"]))
+                device = b["device"]
+                if isinstance(device,str) and device.startswith("local:"):
+                    import pwd
+                    if DEMO or not trusted(self):
+                        raise ValueError("本地终端仅允许管理来源，请用 SSH 隧道访问 127.0.0.1:8088")
+                    pwd.getpwnam("geng")
+                    name = device[6:]
+                    if not re.fullmatch("[a-zA-Z0-9_-]{1,32}",name):
+                        raise ValueError("会话名称无效")
+                    return self.send(bridge.issue((name,None)))
+                return self.send(terminal(device))
             self.send({"error": "未找到"}, 404)
         except (
             ValueError,

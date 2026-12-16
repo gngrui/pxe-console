@@ -46,12 +46,16 @@ def ssh(target, conf, data):
                '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15',
                '-o', 'StrictHostKeyChecking=yes', '-o', 'GlobalKnownHostsFile=/dev/null',
                '-o', f'UserKnownHostsFile={known.name}', '-i', str(conf/'ssh_key'), 'root@'+ip]
+        local = hostkey is None
+        if local:
+            cmd = ["/usr/sbin/runuser","-l","geng","-c",
+                   "export TERM=xterm-256color; if command -v tmux >/dev/null; then exec tmux new-session -A -s fleet-"+ip+"; else exec bash -l; fi"]
         master, slave = pty.openpty()
         try:
             try:
                 termios.tcsetwinsize(master, (24, 80))
                 proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave,
-                                        start_new_session=True, env={**os.environ, 'TERM':'xterm-256color'})
+                                        start_new_session=True, env={**({} if local else os.environ), 'TERM':'xterm-256color'})
             finally:
                 os.close(slave)
             try:
