@@ -45,7 +45,7 @@ def extended():
         return p.resolve().name if p.is_symlink() else ""
 
     data = {
-        "agent_version": "0.16.0",
+        "agent_version": "0.17.1",
         "release": os.uname().release,
         "pci_devices": [],
         "modules": [],
@@ -180,30 +180,48 @@ def setup_values(text):
     return values
 
 
-def local_bios():
-    info = {"mode": "UEFI" if Path("/sys/firmware/efi").exists() else "Legacy / EFI 不可见"}
-    if info["mode"] == "UEFI":
-        result = run(["efibootmgr"], 6)
-        if not result["rc"]:
-            info["boot"] = result["text"][:12000]
-    tool = Path("/usr/local/sbin/SCELNX_64")
-    if os.uname().machine != "x86_64" or not os.access(tool, os.X_OK):
-        info["status"] = "未安装适配的 SCELNX"
-        return info
+def firmware_settings(root=Path("/sys/class/firmware-attributes")):
+    rows=[]
+    for p in sorted(root.glob("*/attributes/*")):
+        if not (p/"current_value").is_file(): continue
+        label=read(p/"display_name") or p.name
+        if re.search("password|secret|key|token|credential|passphrase|pwd|chap|community|cert",p.name+" "+label,re.I):
+            continue
+        def attr(key):
+            try: return read(p/key)[:256]
+            except UnicodeError: return ""
+        rows.append(dict(source=p.parents[1].name,name=label[:160],value=attr("current_value"),
+                         default=attr("default_value"),choices=attr("possible_values"),type=attr("type")))
+        if len(rows)>=2048: break
+    return rows
+
+def os_settings():
+    cpu=Path("/sys/devices/system/cpu")
+    rows={}
+    smt=read(cpu/"smt/active")
+    rows["SMT 当前状态"]={"1":"开启","0":"关闭"}.get(smt,"未知")
+    rows["在线 NUMA 节点编号"]=read("/sys/devices/system/node/online") or "未知"
+    rows["CPU 调频策略"]=", ".join(sorted(set(filter(None,(read(p) for p in cpu.glob("cpufreq/policy*/scaling_governor")))))) or "未知"
+    rows["CPU0 可用空闲状态"]=", ".join(filter(None,(read(p) for p in sorted(cpu.glob("cpu0/cpuidle/state*/name")) if read(p.parent/"disable")!="1"))) or "未知"
+    rows["IOMMU 分组数"]=str(len(list(Path("/sys/kernel/iommu_groups").glob("[0-9]*"))))
+    rows["已启用 SR-IOV VF 总数"]=str(sum(int(n) for n in (read(p) for p in Path("/sys/bus/pci/devices").glob("*/sriov_numvfs")) if n.isdigit()))
+    rows["微码版本"]=read(cpu/"cpu0/microcode/version") or "未知"
     try:
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "setup.txt"
-            proc = subprocess.run([str(tool), "/o", "/s", str(file)], cwd=folder,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
-            if proc.returncode or not file.is_file() or file.stat().st_size > 32*1024**2:
-                info["status"] = f"SCELNX 导出失败或文件异常 (rc={proc.returncode})"
-                return info
-            data = file.read_bytes()
-            encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
-            info["values"] = setup_values(data.decode(encoding, errors="replace"))
-            info["status"] = f"SCELNX 已解析 {len(info['values'])} 项"
-    except (OSError, subprocess.TimeoutExpired, UnicodeError) as err:
-        info["status"] = "SCELNX " + type(err).__name__
+        flag=Path("/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").read_bytes()[4:]
+        rows["Secure Boot"]={b"\1":"开启",b"\0":"关闭"}.get(flag,"未知")
+    except OSError: rows["Secure Boot"]="无法读取"
+    return rows
+
+def local_bios():
+    info={"mode":"UEFI" if Path("/sys/firmware/efi").exists() else "Legacy / EFI 不可见",
+          "status":"未手动采集 · 可从文件库下发兼容工具", "timestamp":time.time()}
+    for key,fn in (("runtime",os_settings),("attributes",firmware_settings)):
+        try: info[key]=fn()
+        except Exception as e: info[key+"_error"]=type(e).__name__
+    if info["mode"]=="UEFI":
+        result=run(["efibootmgr"],6)
+        if not result["rc"]: info["boot"]=result["text"][:12000]
+        else: info["efi_error"]="efibootmgr rc="+str(result["rc"])
     return info
 
 
@@ -278,10 +296,7 @@ def collect():
                 [tool, "/call/eall/sall", "show", "all", "J"], 90
             )
             raid[tool + "_virtual"] = run([tool, "/call/vall", "show", "all", "J"], 90)
-    bios = {}
-    for p in Path("/sys/class/firmware-attributes").glob("*/attributes/*"):
-        if (p / "current_value").exists():
-            bios[str(p)] = read(p / "current_value")
+    bios = local_bios()
     return {
         **extended(),
         "serial": read(dmi + "product_serial"),
@@ -293,8 +308,8 @@ def collect():
         "model": read(dmi + "product_name"),
         "vendor": read(dmi + "sys_vendor"),
         "bios_version": read(dmi + "bios_version"),
-        "bios_params": bios,
-        "local_bios": local_bios(),
+        "bios_params": {},
+        "local_bios": bios,
         "boot_id": read("/proc/sys/kernel/random/boot_id"),
         "ssh_host_key": read("/etc/ssh/ssh_host_ed25519_key.pub"),
         "cpu": run(["lscpu"]),
@@ -341,7 +356,7 @@ def main():
     CFG["url"] = "https://" + urllib.parse.urlsplit(CFG["url"]).hostname + ":8088"
     inventory = {
         "ssh_host_key": read("/etc/ssh/ssh_host_ed25519_key.pub"),
-        "agent_version": "0.16.0",
+        "agent_version": "0.17.1",
         "serial": read(dmi + "product_serial"),
         "uuid": read(dmi + "product_uuid"),
         "boot_id": read("/proc/sys/kernel/random/boot_id"),

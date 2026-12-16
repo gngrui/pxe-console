@@ -5,7 +5,7 @@ function scanLabel(d, i) {
       { running: "扫描中", failed: "扫描失败", pending: "等待响应" }[
         d.scan_state
       ] ||
-      (!["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0"].includes(i.agent_version)
+      (!["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2"].includes(i.agent_version)
         ? "旧 Agent"
         : i.issues?.length
           ? "部分缺失"
@@ -489,6 +489,16 @@ function extraGroups(i) {
   const bios = i.local_bios || {};
   add("本地固件", ["项目","值"], [["启动环境",bios.mode || "未知"],["BIOS 版本",i.bios_version],
     ["Setup 采集",bios.status || "旧镜像，升级 Agent 后可用"]]);
+  const attrs=bios.attributes||[];
+  add("带内采集诊断",["接口","状态"],[
+    ["Linux Firmware Attributes",bios.attributes_error|| (attrs.length?attrs.length+" 项":"未提供可读取参数")],
+    ["Linux 运行状态",bios.runtime_error||Object.keys(bios.runtime||{}).length+" 项"],
+    ["UEFI 启动项",bios.efi_error||(bios.boot?"已读取":"未获取")],
+    ["完整采集时间",bios.timestamp?new Date(bios.timestamp*1000).toLocaleString():"—"],
+    ["厂商工具采集时间",bios.vendor_time?new Date(bios.vendor_time*1000).toLocaleString():"—"]
+  ]);
+  add("固件属性",["接口","参数","当前值","默认值","可选值","类型"],attrs.map(a=>[a.source,a.name,a.value,a.default,a.choices,a.type]));
+  add("Linux 实际状态",["项目","当前值"],Object.entries(bios.runtime||{}));
   add("SCELNX",["BIOS 选项","导出值"],Object.entries(bios.values || {}));
   add("UEFI 启动项",["项目","值"],(bios.boot || "").split("\n").filter(Boolean).map(line=>{
     const [key,...rest]=line.split(/\s+/);return [key,rest.join(" ")];

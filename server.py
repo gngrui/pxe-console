@@ -496,7 +496,7 @@ class Handler(BaseHTTPRequestHandler):
                         if op == "scan":
                             if row["status"] != "在线" or json.loads(
                                 r["inventory"]
-                            ).get("agent_version") not in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0"):
+                            ).get("agent_version") not in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2"):
                                 raise ValueError(
                                     row["ip"] + " 需要在线的 v0.9 或更新 Agent"
                                 )
@@ -1075,7 +1075,7 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT ticket FROM scans WHERE device=?", (d,)
                     ).fetchone()
                     ticket = oldscan[0] if oldscan else ""
-                    if inv.get("agent_version") in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0"):
+                    if inv.get("agent_version") in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2"):
                         if ticket == b.get("scan_ack"):
                             ticket = ""
                         state = b.get("scan_state")

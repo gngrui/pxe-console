@@ -1067,10 +1067,10 @@ function displayHardware(d, active = "overview") {
       disk: ["磁盘", "健康与扇区", "NVMe 控制器", "命名空间"],
       memory: ["内存", "内存阵列"],
       net: ["网卡"],
-      firmware: ["本地固件", "SCELNX", "UEFI 启动项", "BIOS 参数", "BMC", "BMC 网络", "FRU", "传感器", "电源"],
+      firmware: ["本地固件","带内采集诊断","固件属性","Linux 实际状态", "SCELNX", "UEFI 启动项", "BIOS 参数", "BMC", "BMC 网络", "FRU", "传感器", "电源"],
       pci: ["PCIe", "内核模块"],
       fw: ["固件汇总"],
-      diag: ["采集诊断"],
+      diag: ["采集诊断","带内采集诊断"],
     };
     let html =
       t === "raw"
@@ -1111,7 +1111,15 @@ function displayHardware(d, active = "overview") {
     if (t === "raid" && groups.some((g) => g.name.startsWith("RAID")))
       html +=
         '<p class="hw-muted">完整厂商输出保留在原始数据和 JSON 导出中。</p>';
-    $("hwBody").innerHTML = html;
+    $("hwBody").innerHTML = (t==="firmware"?'<div class="toolbar"><input id="biosFilter" placeholder="筛选 BIOS 参数、值或来源"><span>Linux 实际状态仅反映当前系统</span></div>':"")+html;
+    if(t==="firmware") $("biosFilter").oninput=e=>{
+      const key=e.target.value.trim().toLowerCase();
+      $("hwBody").querySelectorAll("section").forEach(s=>{
+        const items=[...s.querySelectorAll("tbody tr,.hw-kv > div")];
+        items.forEach(r=>r.hidden=!(s.querySelector("h3").textContent+" "+r.textContent).toLowerCase().includes(key));
+        s.hidden=!!key&&items.every(r=>r.hidden)
+      });
+    };
 
 
     document.querySelectorAll("[data-hwtab]").forEach((b) => {
@@ -1132,7 +1140,7 @@ function displayHardware(d, active = "overview") {
     $("scanStamp").textContent = "  已请求扫描，完成后刷新详情";
   });
   $("rescanOne").disabled =
-    !["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0"].includes(i.agent_version) ||
+    !["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2"].includes(i.agent_version) ||
     ["pending", "running"].includes(d.scan_state);
   show(active);
 }
