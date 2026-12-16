@@ -15,26 +15,107 @@ function transferDialog(remote){
    await api("dispatch",{devices,transfer:step()});$("modal").close();await refresh();gotoPage("jobs")
  });
 }
+const branches=new Set(JSON.parse(sessionStorage.getItem("fleet.folders")||'[""]'));
+const directoryCache=new Map();
+let listing=0;
+folder=sessionStorage.getItem("fleet.current")||"";
+function parents(path){
+ const parts=path?path.split("/"):[];
+ return parts.map((_,i)=>parts.slice(0,i).join("/"));
+}
+async function navigateDir(path){
+ if(moving)return;
+ folder=path;
+ for(const dir of [...parents(path),path])branches.add(dir);
+ await library();
+}
+function drawFolders(){
+ const tree=$("repoTree");
+ if(!tree)return;
+ const top=tree.scrollTop;
+ sessionStorage.setItem("fleet.folders",JSON.stringify([...branches]));
+ sessionStorage.setItem("fleet.current",folder);
+ function row(path,depth){
+   const children=directoryCache.get(path),open=branches.has(path);
+   const name=path.split("/").pop()||"文件库";
+   const line=document.createElement("div");
+   line.className="dirLine";
+   line.style.paddingLeft=depth*15+"px";
+   line.classList.toggle("current",folder===path);
+   const arrow=document.createElement("button");
+   arrow.textContent=open?"▾":"▸";
+   arrow.setAttribute("aria-expanded",String(open));
+   arrow.title=open?"折叠":"展开";
+   arrow.disabled=children?.length===0;
+   arrow.onclick=safe(async()=>{
+     if(open)branches.delete(path);
+     else{
+       if(!children)directoryCache.set(path,(await api(fileURL("list",path))).filter(f=>f.folder));
+       branches.add(path)
+     }
+     drawFolders()
+   });
+   const link=document.createElement("button");
+   link.textContent=name;
+   link.dataset.dir=path;
+   link.title=path||"文件库";
+   if(folder===path)link.setAttribute("aria-current","location");
+   link.onclick=safe(()=>navigateDir(path));
+   line.append(arrow,link);
+   tree.append(line);
+   if(open&&children)for(const child of children)row([path,child.name].filter(Boolean).join("/"),depth+1)
+ }
+ tree.replaceChildren();row("",0);tree.scrollTop=top;
+}
 async function library(){
  const box=$("library");
- const rows=await api(fileURL("list",folder));
- if(!box.isConnected)return;
- box.innerHTML='<div class="toolbar"><button id="scriptsTab">我的脚本</button><button id="upDir">↑ 上级</button><button id="mkdir">新建目录</button><button id="pick" class="primary">上传文件</button><input type="file" multiple hidden id="uploads"><button id="collectFile">回收文件</button><button id="scanFiles">刷新</button><input id="fileSearch" placeholder="筛选当前目录"><span id="progress"></span></div><div class="toolbar">文件库 / '+esc(folder)+'</div>'+
+ const id=++listing,path=folder,top=$("repoTree")?.scrollTop||0;
+ const paths=new Set(["",...parents(path),...branches,path]);
+ let rows;
+ for(const dir of paths){
+   if(dir!==path&&directoryCache.has(dir))continue;
+   let entries;
+   try{entries=await api(fileURL("list",dir))}
+   catch(err){
+     if(id!==listing)return;
+     if(!dir)throw err;
+     branches.delete(dir);directoryCache.delete(dir);
+     if(path===dir||path.startsWith(dir+"/"))return navigateDir("");
+     continue
+   }
+   if(id!==listing||!box.isConnected)return;
+   directoryCache.set(dir,entries.filter(f=>f.folder));
+   if(dir===path)rows=entries;
+ }
+ for(const dir of parents(path))branches.add(dir);
+ box.innerHTML='<div class="toolbar"><button id="scriptsTab">我的脚本</button><button id="upDir">↑ 上级</button><button id="mkdir">新建目录</button><button id="pick" class="primary">上传文件</button><input type="file" multiple hidden id="uploads"><button id="collectFile">回收文件</button><button id="scanFiles">刷新</button><input id="fileSearch" placeholder="筛选当前目录"><span id="progress"></span></div><div class="repoSplit"><div id="repoTree" aria-label="目录树"></div><div class="repoFiles"><div class="toolbar">文件库 / '+esc(folder)+'</div>'+
  table(["名称","大小","修改时间","操作"],rows.map((f,i)=>tr([
  (f.folder?"▸ ":"")+esc(f.name),f.folder?"—":f.size.toLocaleString()+" B",new Date(f.mtime*1000).toLocaleString(),
  (f.folder?["打开"]:["下载","发送","预览","转为脚本"]).concat(["移动","删除"]).map(a=>'<button data-file="'+i+'">'+a+'</button>').join(" ")])));
+ drawFolders();
+ $("repoTree").scrollTop=top;
+ $("repoTree").querySelector(".current")?.scrollIntoView({block:"nearest"});
+ box.querySelectorAll("tbody tr").forEach((r,i)=>{
+   if(rows[i].folder){
+     const link=document.createElement("button");
+     link.className="dirOpen";link.textContent=rows[i].name;
+     link.onclick=safe(()=>navigateDir(joinRepo(rows[i].name)));
+     r.cells[0].replaceChildren(link)
+   }
+ });
  $("fileSearch").oninput=e=>box.querySelectorAll("tbody tr").forEach(r=>r.hidden=!r.cells[0].textContent.toLowerCase().includes(e.target.value.toLowerCase()));
  $("scriptsTab").onclick=()=>{libraryTab="scripts";render()};
- $("scanFiles").onclick=safe(library);
+ $("scanFiles").onclick=safe(()=>{directoryCache.clear();return library()});
  $("collectFile").onclick=()=>transferDialog("");
- $("upDir").onclick=()=>{folder=folder.split("/").slice(0,-1).join("/");safe(library)()};
+ $("upDir").onclick=safe(()=>navigateDir(folder.split("/").slice(0,-1).join("/")));
  $("mkdir").onclick=safe(async()=>{const n=prompt("目录名");if(n){await api(fileURL("mkdir",joinRepo(n)),{});await library()}});
  $("pick").onclick=()=>$("uploads").click();
  async function upload(files){
   if(moving)return;
   moving=true;
+  const destination=folder;
   try{for(const f of files){
-    const path=joinRepo(f.name),key=JSON.stringify(["upload",path,f.size,f.lastModified]);
+    const path=[destination,f.name].filter(Boolean).join("/"),key=JSON.stringify(["upload",path,f.size,f.lastModified]);
     let id=localStorage.getItem(key);
     if(!id||!confirm("继续上次上传？请确认是同一个文件。")){
       id=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,"0")).join("");
@@ -59,7 +140,7 @@ async function library(){
  box.querySelectorAll("[data-file]").forEach(btn=>btn.onclick=safe(async()=>{
    const f=rows[btn.dataset.file],p=joinRepo(f.name);
    switch(btn.textContent){
-    case "打开":folder=p;break;
+    case "打开":return navigateDir(p);
     case "发送":return transferDialog(p);
     case "下载":case "预览":case "转为脚本":{
      const convert=btn.textContent==="转为脚本";
@@ -73,6 +154,6 @@ async function library(){
     case "移动":{const dest=prompt("相对文件库根目录的新路径",p);if(dest&&dest!==p)await api(fileURL("move",p,dest),{});break}
     case "删除":if(confirm("删除 "+p+"？仅能删除空目录。"))await api(fileURL("delete",p),{});break
    }
-   await library()
+   directoryCache.clear();await library()
  }));
 }

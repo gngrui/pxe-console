@@ -910,3 +910,18 @@ nav details button{padding-left:19px;min-height:29px}
 .indexRow button:first-child{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis}
 .indexPatch{margin:12px 0;background:#101820;color:#e2ecf6;max-height:37vh;overflow:auto;padding:12px;font:13px/1.5 monospace;white-space:pre}
 .labMode{margin-left:auto;color:#53667a;font-size:12px;padding-right:12px}
+
+#library,.repoFiles{display:flex;flex-direction:column;min-height:0;min-width:0;flex:1}
+.repoSplit{flex:1;display:grid;grid-template-columns:clamp(165px,18%,275px) minmax(0,1fr);min-height:0}
+#repoTree{overflow:auto;border-right:1px solid #bbc4ce;background:white;padding:4px 0}
+.dirLine{display:flex;align-items:center;min-width:max-content;height:28px}
+.dirLine:hover{background:#edf5fd}
+.dirLine.current{background:#d9ecff;box-shadow:inset 0 0 0 1px #91bee5}
+#repoTree button,.repoFiles button.dirOpen{border:0;background:transparent;box-shadow:none;padding:0 5px;text-align:left;min-width:0;height:26px}
+#repoTree button:first-child{width:21px;text-align:center;color:#455464}
+#repoTree button:disabled{visibility:hidden}
+#repoTree button:last-child{flex:1}
+#repoTree button:last-child:before,.dirOpen:before{content:"";display:inline-block;width:15px;height:12px;background:#e6af3f;clip-path:polygon(0 0,40% 0,52% 20%,100% 20%,100% 100%,0 100%);margin-right:7px}
+.dirLine.current button:last-child{font-weight:bold}
+.repoFiles .dirOpen:hover{text-decoration:underline;color:#005da5}
+.repoFiles .toolbar{overflow-wrap:anywhere}

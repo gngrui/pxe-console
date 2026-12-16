@@ -59,6 +59,17 @@ with tempfile.TemporaryDirectory() as tmp:
         page.set_input_files('#uploads',dict(name="browser.txt",mimeType="text/plain",buffer=b"hello"))
         page.wait_for_selector("text=browser.txt")
         assert (Path(tmp)/"repository/browser.txt").read_bytes()==b"hello"
+        (Path(tmp)/"repository/tools/nested").mkdir()
+        page.click('[data-dir="tools"]')
+        page.click('[data-dir="tools/nested"]')
+        page.wait_for_selector('.current [data-dir="tools/nested"]')
+        assert page.locator("#repoTree").bounding_box()["width"]>150
+        page.click('[data-dir="results"]')
+        page.click('[data-dir="tools/nested"]')
+        page.reload()
+        page.click('[data-page=scripts]')
+        page.wait_for_selector('.current [data-dir="tools/nested"]')
+        page.click('[data-dir=""]')
         page.click('#scriptsTab')
         page.click('#filesTab')
         page.click('[data-page="images"]')

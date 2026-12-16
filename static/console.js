@@ -112,10 +112,10 @@ function run(action) {
   if (!state.devices) return refresh();
   if (action in titles) return gotoPage(action);
 
-  if (action === "refresh") return refresh();
+  if (action === "refresh") return $("scanFiles") ? $("scanFiles").click() : refresh();
   if (action === "about")
     return modal(
-      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.16.0 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
+      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.16.1 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
     );
   if (action === "dock") return toggleDock();
   if (action==="build"||action==="import")diskTab=false;

@@ -302,7 +302,7 @@ function render() {
       "</div>";
   }
   if (page === "scripts" && libraryTab==="files") {
-    if(moving && $("library"))return;
+    if($("library"))return;
     $("content").innerHTML='<div id="library"></div>';
     return safe(library)();
   }

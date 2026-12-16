@@ -44,4 +44,4 @@ systemctl start pxe-console
 sleep 3
 systemctl is-active --quiet pxe-console
 trap - ERR
-echo '0.16.0 installed. Refresh browser. No client tasks dispatched.'
+echo '0.16.1 installed. Refresh browser. No client tasks dispatched.'
