@@ -1,0 +1,88 @@
+"""Filesystem-backed library. No user-supplied path may traverse symlinks."""
+import hashlib, os, shutil, threading, uuid
+from pathlib import Path
+from urllib.parse import quote
+lock = threading.RLock()
+
+def child(root,name):
+    p=root
+    for part in Path(name).parts:
+        if part in ('/','//','..') or part.startswith('.') or '\\' in part or not part.isprintable():
+            raise ValueError("路径无效")
+        p=p/part
+        if p.is_symlink(): raise ValueError("不支持软链接")
+    if not p.is_relative_to(root): raise ValueError("超出文件库")
+    return p
+
+def digest(p):
+    with p.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
+
+def serve(h,data,q,post,agent):
+    root=data/"repository"
+    root.mkdir(exist_ok=True)
+    for sub in ("tools","scripts","configs","results","drivers","firmware"):
+        (root/sub).mkdir(exist_ok=True)
+    arg=lambda key:q.get(key,[""])[0]
+    op,name=arg("op"),arg("path")
+    p=child(root,name)
+    if agent and op not in ("get","put"): raise ValueError("无效操作")
+    if op=="list":
+        return h.send([dict(name=f.name,folder=f.is_dir(),size=f.stat().st_size,mtime=f.stat().st_mtime)
+            for f in sorted(p.iterdir(),key=lambda x:(not x.is_dir(),x.name.lower()))
+            if not f.name.startswith(".") and not f.is_symlink() and (f.is_file() or f.is_dir())])
+    if p==root: raise ValueError("请选择文件")
+    if op=="get" and p.is_file():
+        with p.open("rb") as f:
+            h.send_response(200)
+            h.send_header("Content-Length",str(os.fstat(f.fileno()).st_size))
+            h.send_header("Content-Type","application/octet-stream")
+            h.send_header("Content-Disposition","attachment; filename*=UTF-8''"+quote(p.name))
+            h.send_header("Cache-Control","no-store")
+            if agent:
+                h.send_header("X-SHA256",hashlib.file_digest(f,"sha256").hexdigest())
+                f.seek(0)
+            h.end_headers()
+            return shutil.copyfileobj(f,h.wfile,1024*1024)
+    if not post: raise ValueError("文件不存在")
+    if op=="put":
+        if agent:
+            if not p.is_relative_to(root/"results") or p.parent==root: raise ValueError("仅允许回收至 results")
+            p.parent.mkdir(parents=True,exist_ok=True)
+        n=int(h.headers.get("Content-Length",-1))
+        if n<0 or n+512*1024**2>shutil.disk_usage(root).free: raise ValueError("空间不足或长度无效")
+        tmp=p.with_name("."+uuid.uuid4().hex)
+        try:
+            sha=hashlib.sha256()
+            with tmp.open("xb") as f:
+                while n:
+                    buf=h.rfile.read(min(n,1024**2))
+                    if not buf: raise ValueError("上传中断")
+                    f.write(buf);sha.update(buf);n-=len(buf)
+            if agent and sha.hexdigest()!=h.headers.get("X-SHA256"): raise ValueError("校验失败")
+            os.link(tmp,p)
+            return h.send(dict(sha256=sha.hexdigest()))
+        except FileExistsError: raise ValueError("同名文件已存在")
+        finally: tmp.unlink(missing_ok=True)
+    with lock:
+        if op=="mkdir": p.mkdir()
+        elif op=="delete":
+            if p.is_dir(): p.rmdir()
+            else: p.unlink()
+        elif op=="move":
+            dest=child(root,arg("to"))
+            if dest.exists(): raise ValueError("目标已存在")
+            p.rename(dest)
+        else: raise ValueError("无效操作")
+    return h.send(dict(ok=True))
+
+def transfer(b,root):
+    import shlex
+    mode=b["mode"]
+    local=b["local"]
+    remote=b["remote"]
+    if mode not in ("get","put") or not local.startswith("/") or not local.isprintable():
+        raise ValueError("无效文件传输")
+    if mode=="get" and not child(root/"repository",remote).is_file(): raise ValueError("文件不存在")
+    cmd="python3 - "+shlex.join([mode,remote,local])+" <<'PY_FLEET'\n"
+    cmd+=(Path(__file__).parent/"agent/transfer.py").read_text()+"\nPY_FLEET\n"
+    return dict(name=("发送 "+remote if mode=="get" else "回收 "+local),body=cmd,timeout=3600)

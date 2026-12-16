@@ -51,7 +51,7 @@ const titles = {
   catalog: "软件包管理",
   kernel: "内核管理",
   builds: "内核编译",
-  scripts: "脚本库",
+  scripts: "文件库",
   workflows: "功能编排",
   jobs: "执行记录",
 };
@@ -297,9 +297,14 @@ function render() {
       ) +
       "</div>";
   }
+  if (page === "scripts" && libraryTab==="files") {
+    if(moving && $("library"))return;
+    $("content").innerHTML='<div id="library"></div>';
+    return safe(library)();
+  }
   if (page === "scripts") {
     h =
-      '<div class="panel"><div class="toolbar"><button class="primary" id="newScript">＋ 新建脚本</button></div>' +
+      '<div class="panel"><div class="toolbar"><button class="primary" id="newScript">＋ 新建脚本</button><button id="filesTab">返回文件库</button></div>' +
       table(
         ["名称", "超时", "命令预览", "操作"],
         state.scripts.map((s) =>
@@ -471,6 +476,7 @@ function render() {
     $("build").onclick = () => image(false);
     $("import").onclick = () => image(true);
   }
+  if ($("filesTab")) $("filesTab").onclick=()=>{libraryTab="files";render()};
   if ($("newScript")) $("newScript").onclick = () => script();
   if ($("newWorkflow")) $("newWorkflow").onclick = () => workflow();
 }

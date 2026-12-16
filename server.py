@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import depot
 import bmc, ssl
 import fleet_ops as ops
 import compiler
@@ -419,6 +420,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/hardware.js",
                 "/fflate.js",
                 "/fleet.js",
+                "/depot.js",
                 "/app.js",
                 "/style.css",
                 "/console.js",
@@ -447,6 +449,9 @@ class Handler(BaseHTTPRequestHandler):
                    and (not origin or origin in ("http://"+self.headers.get("Host",""),"https://"+self.headers.get("Host",""))))
             if not web and not self.authorized(AGENT if path.startswith("/agent/") else ADMIN):
                 return self.send({"error": "未授权"}, 401)
+            if path in ("/api/files","/agent/files"):
+                return depot.serve(self,DATA,q,post,path.startswith("/agent/"))
+
             if post and path == "/api/upload-deb":
                 length = int(self.headers.get("Content-Length", 0))
                 if not 0 < length <= 64 * 1024 * 1024:
@@ -893,12 +898,17 @@ class Handler(BaseHTTPRequestHandler):
                             (b["name"], json.dumps(steps)),
                         )
                 return self.send({"ok": True})
+            if path == "/api/transfer" and post:
+                return self.send(depot.transfer(b,DATA))
             if path == "/api/dispatch" and post:
                 ids = list(dict.fromkeys(b["devices"]))
                 jobs = []
                 with db() as c:
                     c.execute("BEGIN IMMEDIATE")
-                    if b.get("script"):
+                    if b.get("transfer"):
+                        steps = [depot.transfer(b["transfer"],DATA)]
+                        name = steps[0]["name"]
+                    elif b.get("script"):
                         row = c.execute(
                             "SELECT * FROM scripts WHERE id=?", (int(b["script"]),)
                         ).fetchone()

@@ -111,6 +111,8 @@ def storage(data, web):
         ("内核产物", data / "kernels"),
         ("已发布镜像", web / "live"),
         ("临时构建", WORK),
+        ("文件库",data/"repository"),
+        ("磁盘镜像",data/"disk-images"),
         ("管理数据总计", data),
     ]:
         if path.is_dir():
