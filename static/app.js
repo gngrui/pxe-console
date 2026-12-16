@@ -226,8 +226,12 @@ function render() {
         : "") +
       "</div>";
   }
+  if (page === "images" && diskTab) {
+    $("content").innerHTML=imageTabs()+'<div id="diskList"></div>';
+    return safe(diskList)()
+  }
   if (page === "images") {
-    h =
+    h = imageTabs()+
       '<div class="cards">' +
       ["amd64", "arm64"]
         .map((a) =>

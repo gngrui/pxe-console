@@ -369,6 +369,11 @@ def main():
             start = time.monotonic()
             try:
                 result = collect()
+                try:
+                    import fleet_disk
+                    result["clone"] = fleet_disk.scan()
+                except Exception as e:
+                    result["clone"] = {"error":str(e)}
                 result = bounded(result)
                 inventory = {
                     **result,
@@ -387,15 +392,22 @@ def main():
     def execute(job, dev):
         for i, step in enumerate(job["steps"]):
             try:
-                p = subprocess.run(
-                    ["/bin/bash", "-c", step["body"]],
+                if "clone" in step:
+                    with tempfile.TemporaryFile() as log:
+                        p = subprocess.run(["unshare","--mount","--propagation","private","python3","/usr/local/sbin/fleet_disk.py"],
+                            input=json.dumps(step["clone"]).encode(), stdout=log,stderr=subprocess.STDOUT)
+                        log.seek(max(0,log.tell()-60000))
+                        rc,out=p.returncode,log.read().decode(errors="replace")
+                else:
+                    p = subprocess.run(
+                        ["/bin/bash", "-c", step["body"]],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     timeout=step["timeout"],
                     text=True,
                     errors="replace",
                 )
-                rc, out = p.returncode, p.stdout[-60000:]
+                    rc, out = p.returncode, p.stdout[-60000:]
             except Exception as e:
                 rc, out = -1, str(e)
             try:

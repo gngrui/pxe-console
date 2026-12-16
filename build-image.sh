@@ -101,6 +101,7 @@ Type=ether
 DHCP=ipv4
 NET
 cp "$BASE/agent/agent.py" config/includes.chroot/usr/local/sbin/pxe-agent
+cp "$BASE/agent/fleet_disk.py" config/includes.chroot/usr/local/sbin/
 cp "$BASE/agent/redfish.py" config/includes.chroot/usr/local/sbin/
 if [[ "$ARCH" == amd64 && -f /etc/pxe-console/SCELNX_64 ]]; then
     install -m755 /etc/pxe-console/SCELNX_64 config/includes.chroot/usr/local/sbin/

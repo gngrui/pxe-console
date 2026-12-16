@@ -178,7 +178,7 @@ async function image(importing, chosen = 0, parent = "") {
       ' 版本号 <input id="ver" placeholder="例如 v0.6"></div>' +
       (importing
         ? "<p>请先将三件套放在对应架构的 versions/版本号/ 目录。</p>"
-        : '<label>构建方式</label><select id="method"><option value="full">完整构建</option><option value="base">冻结基础镜像 · Debian 官方内核</option><option value="derived">增量构建 · 继承基础镜像</option></select><select id="parent" hidden></select><label>内核版本</label><select id="kversion"></select><div id="packageBlock"><div class="toolbar" id="presetBar"></div><div id="choices"></div><label>本次追加 APT 包（空格或换行分隔）</label><textarea id="packages" placeholder="fio htop sysstat"></textarea></div>' +
+        : '<label>构建方式</label><select id="method"><option value="full">完整构建</option><option value="base">冻结基础镜像 · Debian 官方内核</option><option value="derived">增量构建 · 继承基础镜像</option></select><select id="parent" hidden></select><label>内核版本</label><select id="kversion"></select><div id="packageBlock"><div class="toolbar" id="presetBar"></div><div id="choices"></div><button type="button" id="cloneTools">＋ 磁盘克隆工具</button><label>本次追加 APT 包（空格或换行分隔）</label><textarea id="packages" placeholder="fio htop sysstat"></textarea></div>' +
           routing()) +
       '<button class="primary" id="save">确认</button>',
     !importing,
@@ -242,6 +242,7 @@ async function image(importing, chosen = 0, parent = "") {
       $("kversion").disabled = m === "base";
       if (m === "base") $("kversion").value = "";
     }
+    $("cloneTools").onclick=()=>{$("packages").value=[...new Set(($("packages").value+" clonezilla partclone nfs-common ntfs-3g lvm2 mdadm gdisk parted zstd pigz dosfstools e2fsprogs xfsprogs efibootmgr").trim().split(/\s+/))].join(" ")};
     $("method").onchange = mode;
     $("arch").onchange = () => {
       update();

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import depot
+import depot, imaging
 import bmc, ssl
 import fleet_ops as ops
 import compiler
@@ -375,7 +375,7 @@ def terminal(device):
 
 def trusted(h):
     addr = h.client_address[0]
-    if addr in ("127.0.0.1","::1"):
+    if addr in ("127.0.0.1","::1",urlsplit(URL).hostname) and h.headers.get("Host","").startswith(("127.0.0.1:","localhost:")):
         return h.headers.get("Host","").split(":")[0] in ("localhost","127.0.0.1")
     allow = CONF/"management-ips"
     return allow.is_file() and addr in allow.read_text().split() and h.headers.get("Host","").split(":")[0] == urlsplit(URL).hostname
@@ -420,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/hardware.js",
                 "/fflate.js",
                 "/fleet.js",
-                "/depot.js",
+                "/depot.js","/imaging.js",
                 "/app.js",
                 "/style.css",
                 "/console.js",
@@ -898,6 +898,9 @@ class Handler(BaseHTTPRequestHandler):
                             (b["name"], json.dumps(steps)),
                         )
                 return self.send({"ok": True})
+            if path == "/api/imaging":
+                with db() as c:
+                    return self.send(imaging.handle(DATA/"disk-images",c,b,URL,lambda d:presence(d)["status"]=="在线",trusted(self) and not DEMO))
             if path == "/api/transfer" and post:
                 return self.send(depot.transfer(b,DATA))
             if path == "/api/dispatch" and post:
@@ -1053,6 +1056,7 @@ class Handler(BaseHTTPRequestHandler):
                         (d, d),
                     ).fetchone()
                     if b.get("busy"):
+                        c.execute("UPDATE jobs SET updated=? WHERE device=? AND status='running'",(time.time(),d))
                         j = None
                     if j:
                         c.execute(
