@@ -37,15 +37,25 @@ with tempfile.TemporaryDirectory() as d:
         p.goto(url)
         p.wait_for_selector("#dispatch")
         assert not p.locator("#key,#rfGlobal").count()
-        inv=dict(agent_version="0.17.1",serial="LAB12",boot_id="new",model="Server")
+        inv=dict(agent_version="0.17.2",serial="LAB12",boot_id="new",model="Server")
         ack=post(dict(inventory=inv,scan_state="running"))
         assert not ack["rf"]["enabled"]
         p.wait_for_selector("[data-detail]")
         assert not p.locator("#streamRun,#streamOne").count()
-        deb=Path(d)/"stream.deb"
-        subprocess.check_call(["bash","agent/package-stream.sh",deb])
-        subprocess.check_call(["dpkg-deb","-x",deb,d])
-        cmd=(Path(d)/"usr/bin/stream").read_text().replace("src=/usr/","src="+d+"/usr/")
+        p.click("[data-page=images]")
+        p.click("#build")
+        p.wait_for_selector("#toolGroups")
+        assert not p.locator("#presets,#keepPreset,#dropPreset,#cloneTools").count()
+        assert p.locator("#toolGroups input").count()==6
+        p.fill("#packages","my-addon")
+        p.check("[value=网络测试]")
+        p.check("[value=存储测试]")
+        assert "iperf3" in p.inner_text("#toolSummary") and "fio" in p.inner_text("#toolSummary")
+        p.uncheck("[value=网络测试]")
+        assert "iperf3" not in p.inner_text("#toolSummary") and p.input_value("#packages")=="my-addon"
+        assert p.is_checked("[value=ethtool]") and not p.is_disabled("[value=ethtool]")
+        p.click("#closeModal")
+        cmd=(Path(d)/"repository/tools/STREAM/stream.sh").read_text()
         output=subprocess.check_output(["bash","-c",cmd,"stream","1","16","3"],text=True,timeout=60)
         assert "Solution Validates" in output and output.count("GB/s")>=4
         print(output[-125:])
@@ -65,7 +75,7 @@ def slow_scan():
     return {"disks":{}, "network":[]}
 def registration(path, data):
     events.append("checkin")
-    assert data["inventory"]["agent_version"] == "0.17.1" and "disks" not in data["inventory"]
+    assert data["inventory"]["agent_version"] == "0.17.2" and "disks" not in data["inventory"]
     return {"device":"client"}
 def stop(delay):
     assert started.wait(2)

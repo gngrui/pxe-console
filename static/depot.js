@@ -91,7 +91,7 @@ async function library(){
  box.innerHTML='<div class="toolbar"><button id="scriptsTab">我的脚本</button><button id="upDir">↑ 上级</button><button id="mkdir">新建目录</button><button id="pick" class="primary">上传文件</button><input type="file" multiple hidden id="uploads"><button id="collectFile">回收文件</button><button id="scanFiles">刷新</button><input id="fileSearch" placeholder="筛选当前目录"><span id="progress"></span></div><div class="repoSplit"><div id="repoTree" aria-label="目录树"></div><div class="repoFiles"><div class="toolbar">文件库 / '+esc(folder)+'</div>'+
  table(["名称","大小","修改时间","操作"],rows.map((f,i)=>tr([
  (f.folder?"▸ ":"")+esc(f.name),f.folder?"—":f.size.toLocaleString()+" B",new Date(f.mtime*1000).toLocaleString(),
- (f.folder?["打开"]:["下载","发送","预览","转为脚本"]).concat(["移动","删除"]).map(a=>'<button data-file="'+i+'">'+a+'</button>').join(" ")])));
+ (f.folder?["打开"]:["下载","发送",...(folder.startsWith("tools/BIOS")&&/^(SCELNX|AMISCE)/i.test(f.name)?["采集 BIOS"]:[]),"预览","转为脚本"]).concat(["移动","删除"]).map(a=>'<button data-file="'+i+'">'+a+'</button>').join(" ")])));
  drawFolders();
  $("repoTree").scrollTop=top;
  $("repoTree").querySelector(".current")?.scrollIntoView({block:"nearest"});
@@ -141,6 +141,12 @@ async function library(){
    const f=rows[btn.dataset.file],p=joinRepo(f.name);
    switch(btn.textContent){
     case "打开":return navigateDir(p);
+    case "采集 BIOS":
+      modal('<h2>带内 BIOS 采集</h2><p>'+esc(p)+'</p><p>以 root 临时执行厂商程序 /o /s 导出。请确认工具来源及机型兼容性。仅选一台。</p><div class="choices">'+targetList()+'</div><button id="save">执行一次</button>');
+      $("save").onclick=safe(async()=>{
+        const devices=[...document.querySelectorAll('[name=transferTarget]:checked')].map(e=>e.value);
+        await api("dispatch",{devices,biosFile:p});$("modal").close();await refresh();gotoPage("jobs")
+      });return;
     case "发送":return transferDialog(p);
     case "下载":case "预览":case "转为脚本":{
      const convert=btn.textContent==="转为脚本";

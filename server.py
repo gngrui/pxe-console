@@ -17,13 +17,13 @@ from urllib.parse import urlsplit, parse_qs
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.getenv("PXE_DATA", "/var/lib/pxe-console"))
 DATA.mkdir(parents=True, exist_ok=True)
-depot.seed(DATA)
 catalog = Catalog(BASE, DATA)
 kernel = Kernel(DATA, Path(os.getenv("PXE_SOURCE_DIR", "/usr/src")))
 CONF = Path(os.getenv("PXE_CONF", "/etc/pxe-console"))
 WEB = Path(os.getenv("PXE_WEB", "/var/www/html"))
 URL = os.getenv("PXE_URL", "http://192.168.254.10")
 DEMO = os.getenv("PXE_DEMO") == "1"
+depot.seed(DATA,None if DEMO else CONF)
 ADMIN = (CONF / "admin.token").read_text().strip() if not DEMO else "demo"
 AGENT = (
     json.loads((CONF / "agent.json").read_text())["token"] if not DEMO else "demo-agent"
@@ -895,7 +895,13 @@ class Handler(BaseHTTPRequestHandler):
                 jobs = []
                 with db() as c:
                     c.execute("BEGIN IMMEDIATE")
-                    if b.get("transfer"):
+                    if b.get("biosFile"):
+                        if len(ids)!=1: raise ValueError("每次选择一台设备")
+                        row=c.execute("SELECT * FROM devices WHERE id=?",(ids[0],)).fetchone()
+                        if not row or presence(row)["status"]!="在线": raise ValueError("设备离线")
+                        steps=[depot.bios_step(DATA,b["biosFile"],json.loads(row["inventory"]))]
+                        name=steps[0]["name"]
+                    elif b.get("transfer"):
                         steps = [depot.transfer(b["transfer"],DATA)]
                         name = steps[0]["name"]
                     elif b.get("script"):

@@ -118,7 +118,7 @@ def chunk(h,data,p,op,arg):
             part.unlink()
     return h.send(dict(offset=offset+length))
 
-def seed(data):
+def seed(data,conf=None):
     """Seed once without overwriting locally maintained files."""
     marker=data/'.library-017'
     if marker.exists(): return
@@ -136,4 +136,26 @@ cat >"$src" <<'FLEET_STREAM'
     for name,text in [('stream.sh',script),('stream.c',src)]:
         if not (folder/name).exists():
             with (folder/name).open('x') as f: f.write(text)
+    if conf is not None:
+        old=conf/"SCELNX_64"
+        dest=root/"tools/BIOS/SCELNX_64"
+        if old.is_file() and not old.is_symlink() and not dest.exists() and not dest.is_symlink():
+            with old.open("rb") as src,dest.open("xb") as out: shutil.copyfileobj(src,out)
     marker.touch()
+
+def bios_step(data,path,inv):
+    f=child(data/"repository",path)
+    if not path.startswith("tools/BIOS/") or not f.name.upper().startswith(("SCELNX","AMISCE")) or not f.is_file():
+        raise ValueError("请在 tools/BIOS 选择 SCELNX 单文件程序")
+    if not 64<=f.stat().st_size<=64*1024**2: raise ValueError("工具大小无效")
+    with f.open("rb") as stream:
+        head=stream.read(64)
+        cpu={62:"x86_64",183:"aarch64"}.get(int.from_bytes(head[18:20],"little"))
+        if head[:7]!=b"\x7fELF\x02\x01\x01" or not cpu or cpu!=inv.get("arch"):
+            raise ValueError("无法确认工具架构或与 Client 不匹配")
+        stream.seek(0)
+        sha=hashlib.file_digest(stream,"sha256").hexdigest()
+    if inv.get("agent_version")!="0.17.2" or not inv.get("boot_id"):
+        raise ValueError("需要 v0.17.2 Agent")
+    return dict(name="带内 BIOS 采集",body="exit 125",timeout=120,
+                bios=dict(path=path,cpu=cpu,sha256=sha,boot=inv["boot_id"]))

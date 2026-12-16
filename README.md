@@ -1,24 +1,27 @@
-# PXE Fleet 0.16.1
+# PXE Fleet 0.17.2
 
-从 v0.16.0 升级只需执行 sudo bash update-tree.sh，刷新浏览器。Agent 版本保持 0.16.0。
 仅限隔离实验网络。能访问控制台的设备可直接管理镜像、发起 SSH 和下发 root 任务。请勿将 8088 暴露到办公网或公共网络。旧管理令牌仍兼容命令行 API，Agent 认证独立保留。
 
-## 从 0.11.x 或 0.12.x 升级
+## 从 0.11.x、0.12.x 或 0.16.x 升级
 
 等待任务队列清空。使用 geng 上传 ZIP，再以普通用户解压并通过绝对路径运行。脚本会备份程序和数据库，重启服务将断开网页终端。
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.16.1.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.17.2.zip" geng@192.168.254.10:/home/geng/
 ```
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.16.1.zip -d /home/geng/PXE-Fleet-v0.16.1
-sudo bash /home/geng/PXE-Fleet-v0.16.1/pxe-console/upgrade-offline.sh
+unzip -o /home/geng/PXE-Fleet-v0.17.2.zip -d /home/geng/PXE-Fleet-v0.17.2
+sudo bash /home/geng/PXE-Fleet-v0.17.2/pxe-console/upgrade-offline.sh
 ```
 
 按 Ctrl+F5 直接进入管理端。旧 Agent 下次签到会收到关闭 Redfish 的策略，已启动的旧扫描可能仍会完成。已有 BMC 配置保留，旧脚本不自动下发。新版镜像不启动内部管理网卡服务。IPMI 保留 mc info、fru print、lan print 和 sensor list。
 
-## v0.16.1 现场验证指南
+## v0.17.2 现场验证指南
+
+构建窗口已移除预设管理，保留历史数据库记录。磁盘克隆、网络测试、存储测试、内存测试、CPU 测试、性能分析可多选。手动输入和默认选择独立保留，增量构建仍继承基础镜像。新上传的本地 DEB 要求直接包含可识别的 amd64 或 arm64 ELF，按包声明及实际载荷交叉校验。脚本、无 ELF 或架构不明的包请放入文件库。校验不涵盖嵌套压缩包或安装时下载的内容。
+
+升级首次启动会初始化 tools/STREAM 和 tools/BIOS，已有 /etc/pxe-console/SCELNX_64 普通文件将复制到文件库，不覆盖同名文件。不会改写旧镜像。
 
 先用两台可丢弃的虚拟机做一次完整演练。当前版本的 NFS 挂载、真实 Clonezilla 镜像和还原后的启动尚未实机验证。不要用唯一副本测试。升级不创建共享，不会抓取或写入磁盘。
 
@@ -52,13 +55,13 @@ ssh -N -L 127.0.0.1:8088:192.168.254.10:8088 geng@192.168.254.10
 以下操作会启用 NFS 服务，仅在隔离测试网络执行。示例网段按现场修改，建议优先限为单台测试机的 /32。NFS 数据不使用 Agent TLS，需限制服务网卡与防火墙。只向测试机开放 NFSv4 TCP 2049，检查已有 NFS 导出及其他 RPC 服务。脚本会写入 /etc/exports.d/pxe-fleet.exports，重载共享。incoming 允许指定网段写入，vault 只读。
 
 ```bash
-cd /home/geng/PXE-Fleet-v0.16.1/pxe-console
+cd /home/geng/PXE-Fleet-v0.17.2/pxe-console
 sudo apt-get update
 sudo apt-get install -y nfs-kernel-server
 sudo bash setup-imaging.sh 192.168.254.0/24
 ```
 
-1. 镜像管理 → 启动镜像 → 构建版本 → 完整构建 → 点击「＋ 磁盘克隆工具」。使用默认 Debian 内核或确保自定义内核包含 NFSv4 客户端。旧镜像增量构建不会替换 Agent。分发后等待完整扫描，确认磁盘镜像页显示工具就绪。
+1. 镜像管理 → 启动镜像 → 构建版本 → 完整构建 → 勾选「磁盘克隆工具」。使用默认 Debian 内核或确保自定义内核包含 NFSv4 客户端。旧镜像增量构建不会替换 Agent。分发后等待完整扫描，确认磁盘镜像页显示工具就绪。
 2. 启动 Live OS 前正常关闭源系统。抓取限一台、一块未占用的整盘，源设备必须具有唯一 WWN 或 SN。硬件 RAID 只处理 OS 可见逻辑盘，不重建 RAID，不支持正在使用的 LVM、软件阵列、共享存储及多盘系统。抓取前保守要求可用空间至少为源盘容量两倍加 1 GiB。
 3. 镜像管理 → 磁盘镜像 → 抓取整盘 → 执行记录。成功后点校验入库。外部镜像请将完整的可信原生目录放到 /var/lib/pxe-console/disk-images/incoming/ 下一级。名称只用英文数字、点、横线和下划线。当前只识别单盘 disk、parts、设备名-pt.parted（扇区数和逻辑扇区大小）以及 .aa 分卷。外部镜像需手动指定架构和启动模式。不要导入不可信或还在写入的目录。
 4. 校验入库复制到 vault 并建立 SHA256 清单。保留 incoming 原件，导出在同级 export 下另建原生目录。校验只证明文件一致，不能证明系统能启动。注意三个目录的额外空间。任务期间不要重启服务。管理端不会自动清理原件或失败目录。
@@ -69,13 +72,15 @@ sudo bash setup-imaging.sh 192.168.254.0/24
 
 完整构建新镜像并重新 PXE 启动以更新 Agent。旧基础镜像增量构建只替换内核。服务启动不再依赖 network-online.target 或 SSH 就绪，登记成功后才启动完整采集，网络未通每秒重试。实际时延还取决于 DHCP、TLS 和启动顺序。
 
-默认加入 efibootmgr。仅在 UEFI 系统能访问 EFI 变量时可读取启动项。保留 Linux firmware-attributes。可选的厂商 AMI SCELNX_64 工具由管理员确认授权和机型兼容性后放到 /etc/pxe-console/SCELNX_64，再完整构建 amd64 镜像。每次完整扫描只执行 /o /s 导出。若主板要求专用驱动，需另行适配。工具不随包提供。输出按 Setup Question、带星号选项及 Value 解析，敏感名称会过滤，原始文件自动清理。共享硬件导出前仍需复核。
+保留 efibootmgr 和 Linux Firmware Attributes。厂商工具不再写入镜像。把可信且适配目标主板的 SCELNX 单文件 ELF 上传到文件库 tools/BIOS，文件名以 SCELNX 或 AMISCE 开头。点击「采集 BIOS」选择一台 v0.17.2 在线设备。Agent 核验架构及 SHA256 后临时执行 /o /s 导出，清理临时文件并触发完整扫描。到执行记录查看结果，待扫描完成后刷新硬件详情。仅保留过滤后的选项，重启后需重新采集。未提供厂商程序或专用驱动。
+
 
 ## STREAM 5.10 内存带宽
 
-在软件包管理 → 本地 DEB勾选 pxe-stream，完整构建时由 live-build 本地 APT 仓库提供，依赖 gcc、libc6-dev、libgomp1 等从 Debian 源或缓存解析。升级保留原有包选择，自动兼容旧预设中的 pxe-stream。原版源码与许可保留在 agent/stream.c（https://github.com/jeffhammond/STREAM ）。
+STREAM 不再随镜像安装。文件库 tools/STREAM 中的 stream.sh 是独立脚本，包含原版源码。目标机需要 gcc libc6-dev libgomp1。将脚本发送至 /root/stream.sh 或转为脚本使用。
 
-在终端或脚本库运行 stream 0 256 10，参数为线程数（0 为全部）、单数组 MiB、轮数。每次测试本机临时编译，结束删除。执行前检查三个数组总量小于可用内存一半。请按末级缓存总量、NUMA、物理核与 SMT 配置选择参数，避免并行负载。对比结果请记录线程、编译器、数组容量和绑定策略。
+
+在终端运行 bash /root/stream.sh 0 256 10，参数为线程数（0 为全部）、单数组 MiB、轮数。每次测试本机临时编译，结束删除。执行前检查三个数组总量小于可用内存一半。请按末级缓存总量、NUMA、物理核与 SMT 配置选择参数，避免并行负载。对比结果请记录线程、编译器、数组容量和绑定策略。
 
 ## 内核管理 → 暂存区
 

@@ -45,7 +45,7 @@ def extended():
         return p.resolve().name if p.is_symlink() else ""
 
     data = {
-        "agent_version": "0.17.1",
+        "agent_version": "0.17.2",
         "release": os.uname().release,
         "pci_devices": [],
         "modules": [],
@@ -212,6 +212,44 @@ def os_settings():
     except OSError: rows["Secure Boot"]="无法读取"
     return rows
 
+VENDOR_RESULT={}
+
+def vendor_scan(spec):
+    import hashlib
+    result={"vendor_time":time.time(),"vendor_sha256":spec["sha256"],"values":{}}
+    try:
+        if spec["boot"]!=read("/proc/sys/kernel/random/boot_id"):
+            raise ValueError("设备已重启，请重新选择")
+        cpu=os.uname().machine
+        if cpu!=spec["cpu"] or cpu not in ("x86_64","aarch64"):
+            raise ValueError("架构不匹配")
+        path="/agent/files?"+urllib.parse.urlencode(dict(op="get",path=spec["path"]))
+        req=urllib.request.Request(CFG["url"].rstrip("/")+path,headers={"Authorization":"Bearer "+CFG["token"]})
+        with TRANSPORT.open(req,timeout=60) as response:
+            binary=response.read(64*1024**2+1)
+        if len(binary)>64*1024**2 or hashlib.sha256(binary).hexdigest()!=spec["sha256"]:
+            raise ValueError("工具已变化，请重新提交")
+        if binary[:7]!=b"\x7fELF\x02\x01\x01" or int.from_bytes(binary[18:20],"little")!={"x86_64":62,"aarch64":183}[cpu]:
+            raise ValueError("工具 ELF 不匹配")
+        with tempfile.TemporaryDirectory() as folder:
+            tool=Path(folder)/"SCELNX"
+            tool.write_bytes(binary)
+            tool.chmod(0o700)
+            file=Path(folder)/"setup.txt"
+            proc=subprocess.run([str(tool),"/o","/s",str(file)],cwd=folder,timeout=45,
+                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            result["rc"]=proc.returncode
+            if proc.returncode or not file.is_file() or file.is_symlink() or file.stat().st_size>32*1024**2:
+                raise ValueError("SCELNX 导出失败或文件异常，检查依赖、驱动和平台兼容性，rc="+str(proc.returncode))
+            data=file.read_bytes()
+            encoding="utf-16" if data[:2] in (b"\xff\xfe",b"\xfe\xff") else "utf-8-sig"
+            result["values"]=setup_values(data.decode(encoding,errors="replace"))
+            if not result["values"]: raise ValueError("工具已执行，没有可解析的 Setup 参数")
+            result["status"]="SCELNX 已解析 %d 项"%len(result["values"])
+    except Exception as e:
+        result["status"]=str(e)[:240] if type(e) is ValueError else "采集失败 · "+type(e).__name__
+    return result
+
 def local_bios():
     info={"mode":"UEFI" if Path("/sys/firmware/efi").exists() else "Legacy / EFI 不可见",
           "status":"未手动采集 · 可从文件库下发兼容工具", "timestamp":time.time()}
@@ -222,6 +260,7 @@ def local_bios():
         result=run(["efibootmgr"],6)
         if not result["rc"]: info["boot"]=result["text"][:12000]
         else: info["efi_error"]="efibootmgr rc="+str(result["rc"])
+    info.update(VENDOR_RESULT)
     return info
 
 
@@ -356,7 +395,7 @@ def main():
     CFG["url"] = "https://" + urllib.parse.urlsplit(CFG["url"]).hostname + ":8088"
     inventory = {
         "ssh_host_key": read("/etc/ssh/ssh_host_ed25519_key.pub"),
-        "agent_version": "0.17.1",
+        "agent_version": "0.17.2",
         "serial": read(dmi + "product_serial"),
         "uuid": read(dmi + "product_uuid"),
         "boot_id": read("/proc/sys/kernel/random/boot_id"),
@@ -405,9 +444,14 @@ def main():
                 pass
 
     def execute(job, dev):
+        global VENDOR_RESULT
         for i, step in enumerate(job["steps"]):
             try:
-                if "clone" in step:
+                if "bios" in step:
+                    VENDOR_RESULT=vendor_scan(step["bios"])
+                    rc,out=(0 if VENDOR_RESULT["values"] else 1),VENDOR_RESULT["status"]
+                    wake.set()
+                elif "clone" in step:
                     with tempfile.TemporaryFile() as log:
                         p = subprocess.run(["unshare","--mount","--propagation","private","python3","/usr/local/sbin/fleet_disk.py"],
                             input=json.dumps(step["clone"]).encode(), stdout=log,stderr=subprocess.STDOUT)

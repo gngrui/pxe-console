@@ -9,7 +9,7 @@ with tempfile.TemporaryDirectory() as tmp:
     threading.Thread(target=srv.serve_forever,daemon=True).start()
     (d/"agent.json").write_text(json.dumps(dict(url="http://127.0.0.1",token="demo-agent")))
     p=d/"repository/tools"
-    p.mkdir(parents=True)
+    p.mkdir(parents=True,exist_ok=True)
     (p/"a").write_bytes(os.urandom(3500000))
     for mode in ("get","put"):
         body=s.depot.transfer(dict(mode=mode,remote='tools/a',local=str(d/"client file")),d)['body']
