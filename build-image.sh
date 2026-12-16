@@ -88,9 +88,6 @@ for deb in "${DEBS[@]}"; do
     printf 'Local DEB: %s %s (%s)\n' "$pkg" "$ver" "$debarch"
 done
 
-if grep -qx pxe-stream config/package-lists/custom.list.chroot; then
-    bash "$BASE/agent/package-stream.sh" config/packages.chroot/pxe-stream_5.10-1_all.deb
-fi
 shopt -u nullglob
 printf '\n' >> config/package-lists/custom.list.chroot
 cat local-packages.txt >> config/package-lists/custom.list.chroot
@@ -205,7 +202,7 @@ grep -q '/usr/local/sbin/pxe-agent$' image-files.txt
 if [[ -z "$PARENT" ]]; then
     grep -q '/usr/local/sbin/redfish.py$' image-files.txt
     grep -q '/etc/pxe-fleet.crt$' image-files.txt
-    if grep -qx pxe-stream config/package-lists/custom.list.chroot; then
+    if grep -qx pxe-stream local-packages.txt; then
         grep -q '/usr/bin/stream$' image-files.txt
         grep -q '/usr/share/pxe-stream/stream.c$' image-files.txt
     fi

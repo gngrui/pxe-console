@@ -57,9 +57,9 @@ class Catalog:
                     for name in ("efibootmgr",):
                         cfg[arch]["apt"].setdefault(name, True)
                     cfg[arch]["tools12"] = True
-                if not cfg[arch].get("stream121"):
-                    cfg[arch]["apt"].setdefault("pxe-stream", True)
-                    cfg[arch]["stream121"] = True
+                entry = cfg[arch]
+                selected = entry["apt"].pop("pxe-stream", not entry.get("stream121"))
+                entry["local"].setdefault("pxe-stream", selected)
             return cfg
         return {
             a: {
@@ -67,7 +67,7 @@ class Catalog:
                     n: True
                     for n in (self.base / "base-packages.txt").read_text().split()
                 },
-                "local": {}, "tools12": True, "stream121": True,
+                "local": {}, "tools12": True,
             }
             for a in ARCHES
         }
@@ -137,6 +137,8 @@ class Catalog:
                     c["local"][name] = False
             elif op == "apt-add":
                 for item in name.split():
+                    if item == "pxe-stream":
+                        raise ValueError("请在本地 DEB 中选择 pxe-stream")
                     c["apt"].setdefault(package_name(item), False)
             elif op in ("apt-remove", "apt-set"):
                 if name not in c["apt"] or name in REQUIRED:
@@ -176,6 +178,9 @@ class Catalog:
             rows = view["local"][arch]
             names = set(body.get("local", [x["name"] for x in rows if x["default"]]))
             names.update(x["name"] for x in rows if x["required"])
+            if "pxe-stream" in apt:
+                apt.remove("pxe-stream")
+                names.add("pxe-stream")
             if names & apt:
                 raise ValueError(
                     "同名包只能选一个来源：" + ", ".join(sorted(names & apt))

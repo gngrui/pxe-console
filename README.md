@@ -1,18 +1,18 @@
-# PXE Fleet 0.12.1
+# PXE Fleet 0.12.2
 
 仅限隔离实验网络。能访问控制台的设备可直接管理镜像、发起 SSH 和下发 root 任务。请勿将 8088 暴露到办公网或公共网络。旧管理令牌仍兼容命令行 API，Agent 认证独立保留。
 
-## 从 0.11.x 或 0.12.0 升级
+## 从 0.11.x 或 0.12.x 升级
 
 等待任务队列清空。使用 geng 上传 ZIP，再以普通用户解压并通过绝对路径运行。脚本会备份程序和数据库，重启服务将断开网页终端。
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.12.1.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.12.2.zip" geng@192.168.254.10:/home/geng/
 ```
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.12.1.zip -d /home/geng/PXE-Fleet-v0.12.1
-sudo bash /home/geng/PXE-Fleet-v0.12.1/pxe-console/upgrade-offline.sh
+unzip -o /home/geng/PXE-Fleet-v0.12.2.zip -d /home/geng/PXE-Fleet-v0.12.2
+sudo bash /home/geng/PXE-Fleet-v0.12.2/pxe-console/upgrade-offline.sh
 ```
 
 按 Ctrl+F5 直接进入管理端。旧 Agent 下次签到会收到关闭 Redfish 的策略，已启动的旧扫描可能仍会完成。已有 BMC 配置保留，旧脚本不自动下发。新版镜像不启动内部管理网卡服务。IPMI 保留 mc info、fru print、lan print 和 sensor list。
@@ -25,7 +25,7 @@ sudo bash /home/geng/PXE-Fleet-v0.12.1/pxe-console/upgrade-offline.sh
 
 ## STREAM 5.10 内存带宽
 
-在软件包管理 → APT 软件源勾选 pxe-stream，完整构建时由 live-build 本地 APT 仓库提供，依赖 gcc、libc6-dev、libgomp1 等从 Debian 源或缓存解析。升级保留原有包选择，旧预设请手动勾选。原版源码与许可保留在 agent/stream.c（https://github.com/jeffhammond/STREAM ）。
+在软件包管理 → 本地 DEB勾选 pxe-stream，完整构建时由 live-build 本地 APT 仓库提供，依赖 gcc、libc6-dev、libgomp1 等从 Debian 源或缓存解析。升级保留原有包选择，自动兼容旧预设中的 pxe-stream。原版源码与许可保留在 agent/stream.c（https://github.com/jeffhammond/STREAM ）。
 
 在终端或脚本库运行 stream 0 256 10，参数为线程数（0 为全部）、单数组 MiB、轮数。每次测试本机临时编译，结束删除。执行前检查三个数组总量小于可用内存一半。请按末级缓存总量、NUMA、物理核与 SMT 配置选择参数，避免并行负载。对比结果请记录线程、编译器、数组容量和绑定策略。
 

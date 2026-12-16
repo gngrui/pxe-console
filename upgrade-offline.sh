@@ -15,7 +15,7 @@ with sqlite3.connect(sys.argv[1]) as c:
         if c.execute("SELECT 1 FROM "+table+" WHERE status IN ('building','queued','running','canceling')").fetchone():
             sys.exit("Wait for queued/running jobs and builds to finish")
 PY
-backup=$(mktemp -d /root/pxe-console-0121-XXXXXXXX)
+backup=$(mktemp -d /root/pxe-console-0122-XXXXXXXX)
 echo "Backup: $backup"
 cp -a "$dst" "$backup/program"
 systemctl stop pxe-console
@@ -34,11 +34,14 @@ with sqlite3.connect(sys.argv[1]) as src, sqlite3.connect(sys.argv[2]) as dest:
 PY
 install -m644 server.py kernel.py catalog.py base-packages.txt "$dst/"
 install -m755 build-image.sh "$dst/"
+for arch in amd64 arm64; do
+    install -Dm644 "packages/$arch/pxe-stream_5.10-1_all.deb" "$dst/packages/$arch/pxe-stream_5.10-1_all.deb"
+done
 install -m644 agent/{agent.py,pxe-agent.service,stream.c,stream.sh,package-stream.sh} "$dst/agent/"
 install -m644 agent/{redfish,suma_task}.py "$dst/agent/"
-install -m644 static/{index.html,app.js,hardware.js,console.js,extensions.js,style.css} "$dst/static/"
+install -m644 static/{index.html,app.js,fleet.js,hardware.js,console.js,extensions.js,style.css} "$dst/static/"
 systemctl start pxe-console
 sleep 3
 systemctl is-active --quiet pxe-console
 trap - ERR
-echo '0.12.1 installed. Refresh browser. No client tasks dispatched.'
+echo '0.12.2 installed. Refresh browser. No client tasks dispatched.'

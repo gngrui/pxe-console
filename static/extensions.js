@@ -66,7 +66,7 @@ async function catalogPage(root) {
                     esc(r.name) +
                     "</span>",
                   esc(a) + (local && r.arch === "all" ? " (all)" : ""),
-                  local ? esc(r.version || "无效文件") : r.name === "pxe-stream" ? "5.10-1 · 本地 APT · 内存带宽" : "构建时解析",
+                  local ? esc(r.version || "无效文件") : "构建时解析",
                   r.required
                     ? "必需"
                     : r.valid === false

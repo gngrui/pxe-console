@@ -279,6 +279,7 @@ function presets() {
   $("presets").onchange = () => {
     if (!item()) return;
     const v = JSON.parse(item().vals);
+    if (v.apt.includes("pxe-stream")) v.local.push("pxe-stream");
     fields()
       .filter((f) => !f.disabled)
       .forEach((f) => (f.checked = v[f.dataset.src].includes(f.value)));
