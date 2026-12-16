@@ -49,7 +49,7 @@ def ssh(target, conf, data):
         local = hostkey is None
         if local:
             cmd = ["/usr/sbin/runuser","-l","geng","-c",
-                   "export TERM=xterm-256color; if command -v tmux >/dev/null; then exec tmux new-session -A -s fleet-"+ip+"; else exec bash -l; fi"]
+                   "export TERM=xterm-256color; if command -v tmux >/dev/null; then exec setsid -c tmux new-session -A -s fleet-"+ip+"; else exec setsid -c bash -l; fi"]
         master, slave = pty.openpty()
         try:
             try:

@@ -319,6 +319,7 @@ function render() {
             '<button data-script="' +
               s.id +
               '">编辑</button>' +
+              '<button data-standalone="'+s.id+'">存为文件</button> '+
               removeButton("scripts", s),
           ]),
         ),
@@ -480,6 +481,14 @@ function render() {
     $("build").onclick = () => image(false);
     $("import").onclick = () => image(true);
   }
+  document.querySelectorAll("[data-standalone]").forEach(b=>b.onclick=safe(async()=>{
+    const item=state.scripts.find(v=>v.id==b.dataset.standalone);
+    const path=prompt("保存脚本副本 · 文件库相对路径","scripts/"+item.name+".sh");
+    if(!path)return;
+    const r=await fetch("/api/"+fileURL("put",path),{method:"POST",headers:{"X-PXE-Console":"web"},body:item.body});
+    if(!r.ok)throw Error((await r.json()).error);
+    libraryTab="files";folder=path.split("/").slice(0,-1).join("/");render()
+  }));
   if ($("filesTab")) $("filesTab").onclick=()=>{libraryTab="files";render()};
   if ($("newScript")) $("newScript").onclick = () => script();
   if ($("newWorkflow")) $("newWorkflow").onclick = () => workflow();
@@ -1123,7 +1132,7 @@ function displayHardware(d, active = "overview") {
     $("scanStamp").textContent = "  已请求扫描，完成后刷新详情";
   });
   $("rescanOne").disabled =
-    !["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0"].includes(i.agent_version) ||
+    !["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0"].includes(i.agent_version) ||
     ["pending", "running"].includes(d.scan_state);
   show(active);
 }

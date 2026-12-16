@@ -91,7 +91,7 @@ def handle(root,c,b,server,online,authorized):
             images.append(dict(image=f.stem,**meta))
         return dict(images=images,task=task.copy(),free=shutil.disk_usage(root).free,
             incoming=[p.name for p in (root/'incoming').iterdir() if p.is_dir() and not p.is_symlink() and not (root/'vault'/p.name).exists()],
-            devices=[dict(id=d['id'],ip=d['ip'],serial=d['serial'],model=i.get('model'),clone=i['clone'])
+            devices=[dict(id=d['id'],ip=d['ip'],serial=d["serial"],boot=i.get("boot_id"),model=i.get("model"),clone=i['clone'])
                 for d in c.execute("SELECT * FROM devices") if online(d) and (i:=json.loads(d['inventory'])).get('clone')])
     if not authorized: raise ValueError('请通过受信管理地址访问')
     n=slug(b['image'])
@@ -104,7 +104,16 @@ def handle(root,c,b,server,online,authorized):
         return start(root,b)
     if op not in ('savedisk','restoredisk'): raise ValueError('未知操作')
     save=op=='savedisk'
-    if len(b['targets'])!=1: raise ValueError("请选一台设备")
+    targets=b['targets']
+    if not 1<=len(targets)<=(1 if save else 32) or len({i['device'] for i in targets})!=len(targets):
+        raise ValueError("抓取限单台，还原最多 32 台，每台只允许一块盘")
+    if len(set(i['uid'] for i in targets))!=len(targets):
+        raise ValueError("批次内磁盘身份重复，请核实共享存储")
+    if save and c.execute("SELECT 1 FROM jobs WHERE name LIKE 'savedisk %' AND status IN ('queued','running')").fetchone():
+        raise ValueError("已有抓取任务")
+    batch=uuid.uuid4().hex
+    parallel=int(b.get("parallel",1))
+    if not 1<=parallel<=4: raise ValueError("并发数量无效")
     if save and any((root/sub/(n+suffix)).exists() for sub,suffix in [('vault',''),('incoming',''),('records','.source')]):
         raise ValueError('名称已占用')
     if not save:
@@ -117,6 +126,7 @@ def handle(root,c,b,server,online,authorized):
         if not row or not online(row): raise ValueError('设备不在线')
         if c.execute("SELECT 1 FROM jobs WHERE device=? AND status IN ('queued','running')",(dev,)).fetchone(): raise ValueError("设备忙")
         inv=json.loads(row['inventory'])
+        if not inv.get("boot_id") or inv["boot_id"]!=item["boot"]: raise ValueError("设备已重启，请刷新")
         info=inv['clone']
         disk=next((d for d in info['disks'] if d['uid']==item['uid']),None)
         if not disk: raise ValueError('磁盘身份变化')
@@ -130,7 +140,7 @@ def handle(root,c,b,server,online,authorized):
             if disk['size']<meta['size'] or any(plan[k]!=meta[k] for k in ('arch','efi','log-sec')):
                 raise ValueError("容量、扇区、架构或启动模式不兼容")
             plan['hashes']=meta['hashes']
-        plan.update(op=op,boot=inv['boot_id'],image=n,expires=time.time()+86400,
+        plan.update(batch=batch,parallel=parallel,op=op,boot=inv['boot_id'],image=n,expires=time.time()+86400,
                     source=urlsplit(server).hostname+':'+str(root/('incoming' if save else 'vault')))
         jid=c.execute("UPDATE job_counter SET last=last+1 RETURNING last").fetchone()[0]
         now=time.time()

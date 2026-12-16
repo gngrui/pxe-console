@@ -1,4 +1,5 @@
 const icons = {
+  folder:"M2 5h8l2 2h10v13H2zM2 10h20",
   branch: "M8 2h8v6H8zM12 8v4M5 16v-4h14v4M2 16h6v6H2zM16 16h6v6h-6z",
   chip: "M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M2 9H5M2 15H5M19 9H22M19 15H22M9 19V22M15 19V22",
   server: "M3 3h18v7H3zM3 14h18v7H3zM6 6h2m-2 11h2",
@@ -114,9 +115,10 @@ function run(action) {
   if (action === "refresh") return refresh();
   if (action === "about")
     return modal(
-      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.12.2 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
+      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.16.0 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
     );
   if (action === "dock") return toggleDock();
+  if (action==="build"||action==="import")diskTab=false;
   if (["build", "import"].includes(action)) {
     gotoPage("images");
     return image(action === "import");
@@ -244,7 +246,7 @@ async function connect(s) {
     };
     ws.onmessage = (e) => {
       const data = new Uint8Array(e.data);
-      if(s.initial){s.term.paste(s.initial.trim());s.initial=null;}
+      if(s.initial){ws.send(new TextEncoder().encode(s.initial));s.initial=null;}
       s.term.write(data, () => {
         if (ws.readyState === 1) ws.send(JSON.stringify({ ack: data.length }));
       });

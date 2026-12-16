@@ -43,7 +43,7 @@ def check(d):
         p.on("pageerror", lambda e: errors.append(str(e)))
         p.on("dialog", lambda dlg: (errors.append(dlg.message), dlg.dismiss()))
         p.goto("http://127.0.0.1:18996")
-        p.wait_for_selector("#streamRun")
+        p.wait_for_selector("#dispatch")
         p.click("[data-page=kernel]")
         p.click(".compile")
         assert p.input_value("#ksnapshot") == h

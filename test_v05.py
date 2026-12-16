@@ -85,8 +85,8 @@ def test(d):
         assert "fio" not in c.freeze("arm64", {}, d / "other").split()
         assert (
             set(json.loads((d / "other/local.json").read_text()))
-            == {"storcli64", "storcli2"}
-            or len(json.loads((d / "other/local.json").read_text())) == 2
+            == {"storcli64", "storcli2","pxe-stream"}
+            or set(json.loads((d / "other/local.json").read_text())) == {"pxe-stream"}
         )
     print("PASS local DEB, per-arch settings and frozen build inputs")
 

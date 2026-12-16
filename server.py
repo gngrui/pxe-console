@@ -80,7 +80,7 @@ with db() as c:
         if key not in {x[1] for x in c.execute("pragma table_info(images)")}:
             c.execute("ALTER TABLE images ADD COLUMN " + key + " TEXT")
     c.execute("UPDATE images SET status='interrupted' WHERE status='building'")
-    c.execute("UPDATE jobs SET status='interrupted' WHERE status='running'")
+    c.execute("UPDATE jobs SET status='interrupted' WHERE status='running' OR (status='queued' AND json_extract(steps,'$[0].clone') IS NOT NULL)")
     c.execute("INSERT OR IGNORE INTO job_counter VALUES(1,0)")
     c.execute(
         "UPDATE job_counter SET last=max(last,(SELECT coalesce(max(id),0) FROM jobs))"
@@ -447,10 +447,15 @@ class Handler(BaseHTTPRequestHandler):
             web = (path.startswith("/api/") and self.headers.get("X-PXE-Console") == "web"
                    and self.headers.get("Sec-Fetch-Site","same-origin") in ("same-origin","none")
                    and (not origin or origin in ("http://"+self.headers.get("Host",""),"https://"+self.headers.get("Host",""))))
+            if web and (CONF/"management-ips").is_file() and not trusted(self):
+                return self.send({"error":"当前 IP 不在管理地址清单中"},403)
             if not web and not self.authorized(AGENT if path.startswith("/agent/") else ADMIN):
                 return self.send({"error": "未授权"}, 401)
             if path in ("/api/files","/agent/files"):
-                return depot.serve(self,DATA,q,post,path.startswith("/agent/"))
+                try:
+                    return depot.serve(self,DATA,q,post,path.startswith("/agent/"))
+                except OSError as e:
+                    raise ValueError("文件操作失败 · "+str(e)) from e
 
             if post and path == "/api/upload-deb":
                 length = int(self.headers.get("Content-Length", 0))
@@ -493,7 +498,7 @@ class Handler(BaseHTTPRequestHandler):
                         if op == "scan":
                             if row["status"] != "在线" or json.loads(
                                 r["inventory"]
-                            ).get("agent_version") not in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0"):
+                            ).get("agent_version") not in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0"):
                                 raise ValueError(
                                     row["ip"] + " 需要在线的 v0.9 或更新 Agent"
                                 )
@@ -1055,6 +1060,16 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT * FROM jobs WHERE device=? AND status='queued' AND NOT EXISTS(SELECT 1 FROM jobs WHERE device=? AND status='running') ORDER BY id LIMIT 1",
                         (d, d),
                     ).fetchone()
+                    if j:
+                        clone=json.loads(j["steps"])[0].get("clone")
+                        if clone:
+                            running=c.execute("SELECT count(*) FROM jobs WHERE status='running' AND json_extract(steps,'$[0].clone') IS NOT NULL").fetchone()[0]
+                            batch=c.execute("SELECT count(*) FROM jobs WHERE status='running' AND json_extract(steps,'$[0].clone.batch')=?",(clone["batch"],)).fetchone()[0]
+                            if clone["boot"]!=inv.get("boot_id") or clone["expires"]<time.time():
+                                c.execute("UPDATE jobs SET status='interrupted',updated=? WHERE id=?",(time.time(),j["id"]))
+                                j=None
+                            elif running>=4 or batch>=clone["parallel"]:
+                                j=None
                     if b.get("busy"):
                         c.execute("UPDATE jobs SET updated=? WHERE device=? AND status='running'",(time.time(),d))
                         j = None
@@ -1078,7 +1093,7 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT ticket FROM scans WHERE device=?", (d,)
                     ).fetchone()
                     ticket = oldscan[0] if oldscan else ""
-                    if inv.get("agent_version") in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0"):
+                    if inv.get("agent_version") in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0"):
                         if ticket == b.get("scan_ack"):
                             ticket = ""
                         state = b.get("scan_state")

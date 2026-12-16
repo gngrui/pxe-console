@@ -118,6 +118,7 @@ def test(d):
             if os.getenv('SCREENSHOT'):
                 page.screenshot(path=os.environ['SCREENSHOT'])
             page.click('[data-page="scripts"]')
+            page.click("#scriptsTab")
             page.click('#newScript')
             page.fill('#name','Test script')
             page.fill('#body','echo first; sleep 3; echo last >&2')

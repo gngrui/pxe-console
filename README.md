@@ -1,4 +1,4 @@
-# PXE Fleet 0.12.2
+# PXE Fleet 0.16.0
 
 仅限隔离实验网络。能访问控制台的设备可直接管理镜像、发起 SSH 和下发 root 任务。请勿将 8088 暴露到办公网或公共网络。旧管理令牌仍兼容命令行 API，Agent 认证独立保留。
 
@@ -7,15 +7,62 @@
 等待任务队列清空。使用 geng 上传 ZIP，再以普通用户解压并通过绝对路径运行。脚本会备份程序和数据库，重启服务将断开网页终端。
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.12.2.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.16.0.zip" geng@192.168.254.10:/home/geng/
 ```
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.12.2.zip -d /home/geng/PXE-Fleet-v0.12.2
-sudo bash /home/geng/PXE-Fleet-v0.12.2/pxe-console/upgrade-offline.sh
+unzip -o /home/geng/PXE-Fleet-v0.16.0.zip -d /home/geng/PXE-Fleet-v0.16.0
+sudo bash /home/geng/PXE-Fleet-v0.16.0/pxe-console/upgrade-offline.sh
 ```
 
 按 Ctrl+F5 直接进入管理端。旧 Agent 下次签到会收到关闭 Redfish 的策略，已启动的旧扫描可能仍会完成。已有 BMC 配置保留，旧脚本不自动下发。新版镜像不启动内部管理网卡服务。IPMI 保留 mc info、fru print、lan print 和 sensor list。
+
+## v0.16.0 现场验证指南
+
+先用两台可丢弃的虚拟机做一次完整演练。当前版本的 NFS 挂载、真实 Clonezilla 镜像和还原后的启动尚未实机验证。不要用唯一副本测试。升级不创建共享，不会抓取或写入磁盘。
+
+### 1. 管理来源与终端
+
+在 Windows 用 geng 直接 SSH 登录虚拟机，在执行 sudo 前运行以下命令。第一条将当前 SSH 客户端地址追加到 Web 管理清单，立即生效。只在 SSH 和浏览器使用相同来源地址时这样操作。
+
+```bash
+if [ -n "$SSH_CONNECTION" ]; then echo "${SSH_CONNECTION%% *}" | sudo tee -a /etc/pxe-console/management-ips; fi
+sudo apt-get install -y tmux
+```
+
+使用 http://192.168.254.10:8088 ，按 Ctrl+F5。地址清单存在时，免口令 Web API 限制为清单内的 IP，旧管理令牌和 Agent 认证独立。IP 限制不能加密流量，也不能识别具体用户。只在隔离网络启用。不要把整个 PXE 网段加入管理清单。更换笔记本 IP 后通过 SSH 修改清单。
+
+推荐从 PowerShell 建立加密通道，保持窗口打开并访问 http://127.0.0.1:8088 。此方式无需为本地终端及磁盘操作添加来源地址。
+
+```powershell
+ssh -N -L 127.0.0.1:8088:192.168.254.10:8088 geng@192.168.254.10
+```
+
+首次展开面板打开 geng 的 main 会话。双击标签改名。tmux 为可选依赖，安装后可通过「＋ 本地」输入原会话名恢复，标签显示名不改变会话名。关闭标签仅断开 tmux，退出 shell 请执行 exit。未装 tmux 时刷新会丢失本地会话。自定义 SSH 从 geng 环境发起，按提示核对主机指纹。已注册设备沿用原来的独立 SSH 会话。
+
+### 2. 文件库
+
+真实目录 /var/lib/pxe-console/repository 在首次访问时创建。通过 SCP 上传至 /home/geng 后，可 sudo cp 文件至 repository/tools/，再点刷新。脚本仍在 SQLite，原 ID 和编排引用保持不变。「我的脚本 → 存为文件」与「转为脚本」产生独立副本，后续修改不会联动。
+
+浏览器分块上传支持同浏览器重新选择同一文件继续。未完成分块暂存在 /var/lib/pxe-console/upload-staging 。文件分发和回收选择在线设备及 Client 绝对路径，每次一份文件，可多台。回收路径为 results/序列号/随机批次/文件名，缺少 DMI 序列号时用 client。文件传输使用 Agent HTTPS 与 SHA256，拒绝覆盖，收到的文件默认不执行。点击另存为编排脚本即可加入功能编排。引用按路径解析，移动文件后需修改步骤。单次传输超时 1 小时。浏览器下载会占用浏览器内存，大文件建议通过 SSH 复制。
+
+### 3. 启用磁盘克隆
+
+以下操作会启用 NFS 服务，仅在隔离测试网络执行。示例网段按现场修改，建议优先限为单台测试机的 /32。NFS 数据不使用 Agent TLS，需限制服务网卡与防火墙。只向测试机开放 NFSv4 TCP 2049，检查已有 NFS 导出及其他 RPC 服务。脚本会写入 /etc/exports.d/pxe-fleet.exports，重载共享。incoming 允许指定网段写入，vault 只读。
+
+```bash
+cd /home/geng/PXE-Fleet-v0.16.0/pxe-console
+sudo apt-get update
+sudo apt-get install -y nfs-kernel-server
+sudo bash setup-imaging.sh 192.168.254.0/24
+```
+
+1. 镜像管理 → 启动镜像 → 构建版本 → 完整构建 → 点击「＋ 磁盘克隆工具」。使用默认 Debian 内核或确保自定义内核包含 NFSv4 客户端。旧镜像增量构建不会替换 Agent。分发后等待完整扫描，确认磁盘镜像页显示工具就绪。
+2. 启动 Live OS 前正常关闭源系统。抓取限一台、一块未占用的整盘，源设备必须具有唯一 WWN 或 SN。硬件 RAID 只处理 OS 可见逻辑盘，不重建 RAID，不支持正在使用的 LVM、软件阵列、共享存储及多盘系统。抓取前保守要求可用空间至少为源盘容量两倍加 1 GiB。
+3. 镜像管理 → 磁盘镜像 → 抓取整盘 → 执行记录。成功后点校验入库。外部镜像请将完整的可信原生目录放到 /var/lib/pxe-console/disk-images/incoming/ 下一级。名称只用英文数字、点、横线和下划线。当前只识别单盘 disk、parts、设备名-pt.parted（扇区数和逻辑扇区大小）以及 .aa 分卷。外部镜像需手动指定架构和启动模式。不要导入不可信或还在写入的目录。
+4. 校验入库复制到 vault 并建立 SHA256 清单。保留 incoming 原件，导出在同级 export 下另建原生目录。校验只证明文件一致，不能证明系统能启动。注意三个目录的额外空间。任务期间不要重启服务。管理端不会自动清理原件或失败目录。
+5. 先在一台空白虚拟机还原。还原覆盖整盘所有数据。核对整机 SN、磁盘 WWN/SN 及容量后输入 RESTORE 加空格和镜像名。目标不得小于源盘，逻辑扇区、架构、UEFI/BIOS 模式必须一致。异机型需人工检查存储驱动、引导、授权、网络配置及机器标识。确认任务成功后手动从本地盘启动验证。默认保留原分区大小。
+6. 单机验证后再多选设备。批次最多 32 台，每台一盘，并发默认 1，上限 4。入队前整批检查，运行期独立执行，已写入的磁盘无法回滚。还原前校验全量文件、重新定位目标盘。断电或中途失败可能留下不可启动的系统，需重新检查后再还原。服务重启会中断队列记录，不能用作停止已经执行的磁盘操作。重试前确认 Client 进程已退出。
 
 ## Client 与本地 BIOS
 

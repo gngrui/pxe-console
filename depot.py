@@ -19,6 +19,7 @@ def digest(p):
 
 def serve(h,data,q,post,agent):
     root=data/"repository"
+    if root.is_symlink(): raise ValueError("文件库根目录不可为链接")
     root.mkdir(exist_ok=True)
     for sub in ("tools","scripts","configs","results","drivers","firmware"):
         (root/sub).mkdir(exist_ok=True)
@@ -43,7 +44,9 @@ def serve(h,data,q,post,agent):
                 f.seek(0)
             h.end_headers()
             return shutil.copyfileobj(f,h.wfile,1024*1024)
-    if not post: raise ValueError("文件不存在")
+    if not post and op!="offset": raise ValueError("文件不存在")
+    if op in ("offset","chunk") and (post or op=="offset"):
+        return chunk(h,data,p,op,arg)
     if op=="put":
         if agent:
             if not p.is_relative_to(root/"results") or p.parent==root: raise ValueError("仅允许回收至 results")
@@ -86,3 +89,31 @@ def transfer(b,root):
     cmd="python3 - "+shlex.join([mode,remote,local])+" <<'PY_FLEET'\n"
     cmd+=(Path(__file__).parent/"agent/transfer.py").read_text()+"\nPY_FLEET\n"
     return dict(name=("发送 "+remote if mode=="get" else "回收 "+local),body=cmd,timeout=3600)
+
+def chunk(h,data,p,op,arg):
+    # Staging outside the visible tree. A fresh random id distinguishes browser sessions.
+    import re
+    key=arg('id')
+    if not re.fullmatch('[0-9a-f]{32}',key): raise ValueError("上传标识无效")
+    tmp=data/'upload-staging'
+    tmp.mkdir(mode=0o700,exist_ok=True)
+    part=tmp/key
+    if p.exists(): raise ValueError("目标已存在")
+    length=int(h.headers.get('Content-Length',0))
+    offset=int(arg('offset') or 0)
+    total=int(arg('total'))
+    if total<0 or offset<0 or length<0 or length>8*1024**2: raise ValueError("分块参数异常")
+    if op=="offset":
+        return h.send(dict(offset=part.stat().st_size if part.exists() else 0))
+    if offset+length>total or total-offset+512*1024**2>shutil.disk_usage(tmp).free:
+        raise ValueError("长度错误或空间不足")
+    buf=h.rfile.read(length)
+    if len(buf)!=length: raise ValueError("分块未完成")
+    with lock:
+        with part.open('ab') as f:
+            if f.tell()!=offset: raise ValueError("进度不一致，请重试")
+            f.write(buf)
+        if offset+length==total:
+            os.link(part,p)
+            part.unlink()
+    return h.send(dict(offset=offset+length))

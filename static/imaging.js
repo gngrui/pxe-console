@@ -37,8 +37,8 @@ function diskPlan(devices,x){
    list.push({d,disk,reason})
  }
  modal('<h2>'+(x?'还原 · '+esc(x.image):'抓取整盘')+'</h2>'+
- (x?'<p style="color:#a00">选中磁盘上的分区和数据将被覆盖。请核对整机 SN、磁盘标识、驱动及启动模式。不会重建 RAID。</p>':'<label>镜像名称</label><input id="diskName" placeholder="Debian13-base">')+
- table(["选择","设备 / SN","机型","当前盘","WWN / SN","容量","检查"],list.map(({d,disk,reason},i)=>tr(['<input type="radio" name="diskPick" value="'+i+'" '+(/^(可选|异机型)/.test(reason)?"":"disabled")+'>',esc(d.ip+" / "+d.serial),esc(d.model),esc(disk.name+" "+(disk.model||"")),esc(disk.uid),gib(disk.size),reason])))+
+ (x?'<p style="color:#a00">选中磁盘上的分区和数据将被覆盖。请核对整机 SN、磁盘标识、驱动及启动模式。不会重建 RAID。每台限选一块盘。</p><label>同时还原台数</label><select id="parallel"><option>1</option><option>2</option><option>3</option><option>4</option></select>':'<label>镜像名称</label><input id="diskName" placeholder="Debian13-base">')+
+ table(["选择","设备 / SN","机型","当前盘","WWN / SN","容量","检查"],list.map(({d,disk,reason},i)=>tr(['<input type="'+(x?"checkbox":"radio")+'" name="diskPick" value="'+i+'" '+(/^(可选|异机型)/.test(reason)?"":"disabled")+'>',esc(d.ip+" / "+d.serial),esc(d.model),esc(disk.name+" "+(disk.model||"")),esc(disk.uid),gib(disk.size),reason])))+
  '<button id="save" class="primary">核对任务</button>',true);
  $("save").onclick=safe(async()=>{
     const picks=[...document.querySelectorAll('[name=diskPick]:checked')].map(e=>list[e.value]);
@@ -48,7 +48,7 @@ function diskPlan(devices,x){
     if(x?prompt("覆盖以下整盘全部数据\n"+text+"\n请输入 "+token)!==token:!confirm("抓取 "+text+" → "+image))return;
     $("save").disabled=true;
     try{
-     await api("imaging",{op:x?"restoredisk":"savedisk",image,confirm:x?token:"",targets:picks.map(a=>({device:a.d.id,uid:a.disk.uid}))});
+     await api("imaging",{op:x?"restoredisk":"savedisk",image,confirm:x?token:"",parallel:x?Number($("parallel").value):1,targets:picks.map(a=>({device:a.d.id,boot:a.d.boot,uid:a.disk.uid}))});
      $("modal").close();await refresh();gotoPage("jobs")
     }finally{if($("save"))$("save").disabled=false}
  });

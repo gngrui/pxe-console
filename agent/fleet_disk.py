@@ -1,5 +1,5 @@
 """Single-disk Clonezilla adapter. Invoked only in a private mount namespace."""
-import base64, fcntl, hashlib, json, os, re, shutil, subprocess, sys, time
+import fcntl, hashlib, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 def identity(d):
@@ -67,7 +67,7 @@ def execute(plan):
             if image.is_symlink() or not plan['hashes'] or files(image)!=plan['hashes']: raise ValueError('镜像校验失败')
         subprocess.run(['udevadm','settle','--timeout=20'],check=True)
         target=check()
-        cmd=['ocs-sr','-batch','-p','true']+(['-q2','-z1p','-i','4096'] if saving else ['-k0'])
+        cmd=['ocs-sr','-batch','-p','true']+(['-q2','-z1p','-i','4096'] if saving else [])
         print(plan['op'],target['uid'],target['name'],flush=True)
         subprocess.run(cmd+[plan['op'],plan['image'],target['name']],check=True,stdin=subprocess.DEVNULL)
         if saving and not (image/'disk').is_file(): raise ValueError('缺少磁盘清单')

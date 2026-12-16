@@ -5,7 +5,7 @@ function scanLabel(d, i) {
       { running: "扫描中", failed: "扫描失败", pending: "等待响应" }[
         d.scan_state
       ] ||
-      (!["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0"].includes(i.agent_version)
+      (!["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0"].includes(i.agent_version)
         ? "旧 Agent"
         : i.issues?.length
           ? "部分缺失"

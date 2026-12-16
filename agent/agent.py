@@ -45,7 +45,7 @@ def extended():
         return p.resolve().name if p.is_symlink() else ""
 
     data = {
-        "agent_version": "0.12.0",
+        "agent_version": "0.16.0",
         "release": os.uname().release,
         "pci_devices": [],
         "modules": [],
@@ -341,7 +341,7 @@ def main():
     CFG["url"] = "https://" + urllib.parse.urlsplit(CFG["url"]).hostname + ":8088"
     inventory = {
         "ssh_host_key": read("/etc/ssh/ssh_host_ed25519_key.pub"),
-        "agent_version": "0.12.0",
+        "agent_version": "0.16.0",
         "serial": read(dmi + "product_serial"),
         "uuid": read(dmi + "product_uuid"),
         "boot_id": read("/proc/sys/kernel/random/boot_id"),
@@ -401,12 +401,12 @@ def main():
                 else:
                     p = subprocess.run(
                         ["/bin/bash", "-c", step["body"]],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    timeout=step["timeout"],
-                    text=True,
-                    errors="replace",
-                )
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        timeout=step["timeout"],
+                        text=True,
+                        errors="replace",
+                    )
                     rc, out = p.returncode, p.stdout[-60000:]
             except Exception as e:
                 rc, out = -1, str(e)

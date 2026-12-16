@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as d:
         p.goto(url)
         p.wait_for_selector("#dispatch")
         assert not p.locator("#key,#rfGlobal").count()
-        inv=dict(agent_version="0.12.0",serial="LAB12",boot_id="new",model="Server")
+        inv=dict(agent_version="0.16.0",serial="LAB12",boot_id="new",model="Server")
         ack=post(dict(inventory=inv,scan_state="running"))
         assert not ack["rf"]["enabled"]
         p.wait_for_selector("[data-detail]")
@@ -65,7 +65,7 @@ def slow_scan():
     return {"disks":{}, "network":[]}
 def registration(path, data):
     events.append("checkin")
-    assert data["inventory"]["agent_version"] == "0.12.0" and "disks" not in data["inventory"]
+    assert data["inventory"]["agent_version"] == "0.16.0" and "disks" not in data["inventory"]
     return {"device":"client"}
 def stop(delay):
     assert started.wait(2)
