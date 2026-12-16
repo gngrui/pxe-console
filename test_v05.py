@@ -38,6 +38,7 @@ def package(d):
     (d / "pkg/DEBIAN/control").write_text(
         "Package: lab-info\nVersion: 1.0\nArchitecture: amd64\nMaintainer: Test <test@localhost>\nDescription: example\n"
     )
+    shutil.copyfile("/bin/true",d/"pkg/test-tool")
     subprocess.run(["dpkg-deb", "-b", d / "pkg", d / "lab.deb"], check=True)
     return (d / "lab.deb").read_bytes()
 
@@ -85,8 +86,8 @@ def test(d):
         assert "fio" not in c.freeze("arm64", {}, d / "other").split()
         assert (
             set(json.loads((d / "other/local.json").read_text()))
-            == {"storcli64", "storcli2","pxe-stream"}
-            or set(json.loads((d / "other/local.json").read_text())) == {"pxe-stream"}
+            == {"storcli64", "storcli2"}
+            or set(json.loads((d / "other/local.json").read_text())) == set()
         )
     print("PASS local DEB, per-arch settings and frozen build inputs")
 
@@ -102,6 +103,7 @@ def apt_fixture(d):
     shutil.copy(d / "linux-source-6.12.tar.xz", pkg / "usr/src")
     ctrl = pkg / "DEBIAN/control"
     ctrl.write_text(ctrl.read_text().replace("lab-info", "linux-source-6.12"))
+    shutil.copyfile("/bin/true",d/"pkg/test-tool")
     subprocess.run(["dpkg-deb", "-b", pkg, d / "source.deb"], check=True)
     k = Kernel(d, d)
     real = subprocess.run

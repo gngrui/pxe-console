@@ -12,6 +12,15 @@ from pathlib import Path
 from validate_storcli import validate
 
 REQUIRED = set("python3 util-linux iproute2".split())
+GROUPS = {
+    "磁盘克隆工具": "clonezilla partclone nfs-common ntfs-3g lvm2 mdadm gdisk parted zstd pigz dosfstools e2fsprogs xfsprogs efibootmgr",
+    "网络测试": "iperf3 iperf ethtool tcpdump iputils-ping mtr-tiny",
+    "存储测试": "fio ioping hdparm nvme-cli smartmontools sysstat",
+    "内存测试": "memtester mbw numactl",
+    "CPU 测试": "stress-ng sysbench",
+    "性能分析": "sysstat numactl hwloc linux-perf htop lsof strace trace-cmd",
+}
+LIBRARY_ONLY={"pxe-stream","scelnx","scelnx64","scelnx-64","amisce"}
 ARCHES = ("amd64", "arm64")
 
 
@@ -22,7 +31,7 @@ def package_name(name):
 
 
 def inspect(path, arch):
-    validate(path, arch)
+    verified=validate(path, arch)
     fields = subprocess.check_output(
         ["dpkg-deb", "-f", str(path), "Package", "Version", "Architecture", "Depends"],
         text=True,
@@ -33,7 +42,7 @@ def inspect(path, arch):
     return dict(
         name=name,
         version=info["Version"],
-        arch=info["Architecture"],
+        arch=verified, declared=info["Architecture"],
         depends=info.get("Depends", ""),
         required=False,
         valid=True,
@@ -58,8 +67,9 @@ class Catalog:
                         cfg[arch]["apt"].setdefault(name, True)
                     cfg[arch]["tools12"] = True
                 entry = cfg[arch]
-                selected = entry["apt"].pop("pxe-stream", not entry.get("stream121"))
-                entry["local"].setdefault("pxe-stream", selected)
+                for name in LIBRARY_ONLY:
+                    entry["apt"].pop(name,None)
+                    entry["local"].pop(name,None)
             return cfg
         return {
             a: {
@@ -76,7 +86,7 @@ class Catalog:
         result = []
         for folder in (self.base / "packages" / arch, self.data / "uploads" / arch):
             for f in sorted(folder.glob("*.deb")):
-                if f.is_symlink():
+                if f.is_symlink() or f.name.split("_")[0].removesuffix(".deb").lower() in LIBRARY_ONLY:
                     continue
                 stamp = (f.stat().st_mtime_ns, f.stat().st_size)
                 if f not in self.cache or self.cache[f][0] != stamp:
@@ -88,12 +98,13 @@ class Catalog:
                         )
                     self.cache[f] = (stamp, row)
                 row = self.cache[f][1]
+                if row["name"] in LIBRARY_ONLY: continue
                 result.append(
                     dict(
                         row,
                         uploaded=folder.parent.name == "uploads",
                         default=row["required"]
-                        or cfg["local"].get(row["name"], row["valid"]),
+                        or (row["valid"] and cfg["local"].get(row["name"], True)),
                     )
                 )
         return result
@@ -102,6 +113,7 @@ class Catalog:
         with self.lock:
             cfg = self.config()
             return dict(
+                groups=GROUPS,
                 base=(self.base / "base-packages.txt").read_text().split(),
                 local={a: self.local(a, cfg[a]) for a in ARCHES},
                 apt={
@@ -131,14 +143,15 @@ class Catalog:
                     except (KeyError, subprocess.SubprocessError) as e:
                         raise ValueError("无效 DEB") from e
                     name = row["name"]
+                    if name in LIBRARY_ONLY: raise ValueError("请将此工具上传至文件库")
                     if name in REQUIRED or any(x["name"] == name for x in local):
                         raise ValueError("必需工具或本地同名包已存在，请先核对")
                     os.replace(f, folder / (name + ".deb"))
                     c["local"][name] = False
             elif op == "apt-add":
                 for item in name.split():
-                    if item == "pxe-stream":
-                        raise ValueError("请在本地 DEB 中选择 pxe-stream")
+                    if item in LIBRARY_ONLY:
+                        raise ValueError("此工具仅通过文件库提供")
                     c["apt"].setdefault(package_name(item), False)
             elif op in ("apt-remove", "apt-set"):
                 if name not in c["apt"] or name in REQUIRED:
@@ -172,15 +185,16 @@ class Catalog:
                 body.get("apt", [r["name"] for r in view["apt"][arch] if r["default"]])
             )
             apt.update(body.get("packages", "").split())
+            for group in body.get("groups",[]):
+                if group not in GROUPS: raise ValueError("未知工具组")
+                apt.update(GROUPS[group].split())
             apt.update(REQUIRED)
             for name in apt:
                 package_name(name)
             rows = view["local"][arch]
             names = set(body.get("local", [x["name"] for x in rows if x["default"]]))
             names.update(x["name"] for x in rows if x["required"])
-            if "pxe-stream" in apt:
-                apt.remove("pxe-stream")
-                names.add("pxe-stream")
+            if (names | apt) & LIBRARY_ONLY: raise ValueError("请通过文件库分发该工具")
             if names & apt:
                 raise ValueError(
                     "同名包只能选一个来源：" + ", ".join(sorted(names & apt))

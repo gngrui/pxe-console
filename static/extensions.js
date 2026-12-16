@@ -65,7 +65,7 @@ async function catalogPage(root) {
                     '">' +
                     esc(r.name) +
                     "</span>",
-                  esc(a) + (local && r.arch === "all" ? " (all)" : ""),
+                  local ? (r.valid ? esc(r.arch)+" · ELF" : "—") : esc(a),
                   local ? esc(r.version || "无效文件") : "构建时解析",
                   r.required
                     ? "必需"
@@ -178,7 +178,7 @@ async function image(importing, chosen = 0, parent = "") {
       ' 版本号 <input id="ver" placeholder="例如 v0.6"></div>' +
       (importing
         ? "<p>请先将三件套放在对应架构的 versions/版本号/ 目录。</p>"
-        : '<label>构建方式</label><select id="method"><option value="full">完整构建</option><option value="base">冻结基础镜像 · Debian 官方内核</option><option value="derived">增量构建 · 继承基础镜像</option></select><select id="parent" hidden></select><label>内核版本</label><select id="kversion"></select><div id="packageBlock"><div class="toolbar" id="presetBar"></div><div id="choices"></div><button type="button" id="cloneTools">＋ 磁盘克隆工具</button><label>本次追加 APT 包（空格或换行分隔）</label><textarea id="packages" placeholder="fio htop sysstat"></textarea></div>' +
+        : '<label>构建方式</label><select id="method"><option value="full">完整构建</option><option value="base">冻结基础镜像 · Debian 官方内核</option><option value="derived">增量构建 · 继承基础镜像</option></select><select id="parent" hidden></select><label>内核版本</label><select id="kversion"></select><div id="packageBlock"><h3>可选工具组</h3><div class="choices" id="toolGroups"></div><div class="toolbar" id="toolSummary"></div><div id="choices"></div><label>本次追加 APT 包（空格或换行分隔）</label><textarea id="packages" placeholder="fio htop sysstat"></textarea></div>' +
           routing()) +
       '<button class="primary" id="save">确认</button>',
     !importing,
@@ -242,17 +242,31 @@ async function image(importing, chosen = 0, parent = "") {
       $("kversion").disabled = m === "base";
       if (m === "base") $("kversion").value = "";
     }
-    $("cloneTools").onclick=()=>{$("packages").value=[...new Set(($("packages").value+" clonezilla partclone nfs-common ntfs-3g lvm2 mdadm gdisk parted zstd pigz dosfstools e2fsprogs xfsprogs efibootmgr").trim().split(/\s+/))].join(" ")};
+    $("toolGroups").innerHTML=Object.entries(cfg.groups).map(([name,pkgs])=>
+      '<label title="'+esc(pkgs)+'"><input type="checkbox" value="'+esc(name)+'"> '+esc(name)+'</label>').join("");
+    function syncGroups(){
+      const pkgs=new Set([...$("toolGroups").querySelectorAll(":checked")].flatMap(e=>cfg.groups[e.value].split(" ")));
+      $("choices").querySelectorAll('[data-src=apt]').forEach(e=>{
+        if(pkgs.has(e.value)){
+          if(!e.disabled){e.dataset.prev=e.checked?"1":"0";e.checked=true;e.disabled=true}
+        }else if(e.dataset.prev!==undefined){
+          e.checked=e.dataset.prev==="1";e.disabled=false;delete e.dataset.prev;
+        }
+      });
+      $("toolSummary").textContent=pkgs.size?"工具组包含 "+pkgs.size+" 项 · "+[...pkgs].join(" "):"仅本次构建生效，悬停可查看包名";
+    }
+    $("toolGroups").onchange=syncGroups;
+    syncGroups();
     $("method").onchange = mode;
     $("arch").onchange = () => {
       update();
-      presets();
+      syncGroups();
       $("method").value = "full";
       mode();
     };
     mode();
     update();
-    presets();
+    syncGroups();
     mode();
   }
   $("save").onclick = () => {
@@ -263,6 +277,7 @@ async function image(importing, chosen = 0, parent = "") {
           document.querySelectorAll('[data-src="' + k + '"]:checked'),
           (x) => x.value,
         );
+      body.groups=[...$("toolGroups").querySelectorAll(":checked")].map(e=>e.value);
       body.packages = $("packages").value;
       body.kernel_id = Number($("kversion").value) || null;
       Object.assign(body, targetPlan());

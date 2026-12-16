@@ -1,24 +1,19 @@
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from catalog import Catalog, ARCHES
+from catalog import Catalog,ARCHES
+import depot,json,subprocess
 
-with TemporaryDirectory() as tmp:
-    data = Path(tmp)
-    cat = Catalog(Path(__file__).resolve().parent, data)
-    key = "pxe-stream"
-    for old in (None, True, False):
-        if old is not None:
-            cat.path.write_text(json.dumps({a:dict(apt={key:old},local={},stream121=True) for a in ARCHES}))
-        view = cat.view()
-        for a in ARCHES:
-            assert all(r["name"] != key for r in view["apt"][a])
-            assert [r["default"] for r in view["local"][a] if r["name"] == key] == [old is not False]
-            folder = data / (a + str(old))
-            cat.freeze(a, {}, folder)
-            assert (folder / "pxe-stream.deb").exists() == (old is not False)
-            assert key not in (folder / "apt.txt").read_text()
-    for a in ARCHES:
-        cat.freeze(a, dict(apt=[key],local=[]), data/a)
-        assert (data/a/"pxe-stream.deb").exists()
-print("PASS local DEB, defaults, migration, old build requests")
+with TemporaryDirectory() as t:
+    d=Path(t)
+    cat=Catalog(Path(__file__).resolve().parent,d)
+    cat.path.write_text(json.dumps({a:dict(apt={'pxe-stream':True},local={'pxe-stream':True}) for a in ARCHES}))
+    depot.seed(d)
+    for arch in ARCHES:
+        v=cat.view()
+        assert not any(r["name"]=="pxe-stream" for k in ("apt","local") for r in v[k][arch])
+        assert all(r["arch"]==arch for r in v["local"][arch])
+        packages=cat.freeze(arch,dict(groups=["网络测试","存储测试"],packages="fio",local=[]),d/arch).split()
+        assert packages.count("fio")==1 and "iperf3" in packages
+    script=d/'repository/tools/STREAM/stream.sh'
+    assert "Solution Validates" in subprocess.check_output(["bash",script,"1","16","3"],text=True)
+    print("PASS groups, architecture and standalone STREAM")

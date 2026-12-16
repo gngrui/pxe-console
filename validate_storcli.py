@@ -1,29 +1,39 @@
-#!/usr/bin/env python3
-"""Verify the actual ELF machine of a vendor DEB, including misleading Architecture: all."""
+"""Verify DEB declarations and all directly packaged ELF objects, independent of filenames."""
 import subprocess,tarfile,sys
 from pathlib import Path
 MACHINES={'amd64':62,'arm64':183}
+
 def validate(path,arch):
-    pkg=subprocess.check_output(['dpkg-deb','-f',str(path),'Package'],text=True).strip()
-    declared=subprocess.check_output(['dpkg-deb','-f',str(path),'Architecture'],text=True).strip()
-    if declared not in (arch,'all'): raise ValueError(f'{path}: architecture {declared} != {arch}')
-    if not pkg.lower().startswith('storcli'): return
-    expected='storcli2' if pkg.lower().startswith('storcli2') else 'storcli64'
-    found=0; error=None
-    with subprocess.Popen(['dpkg-deb','--fsys-tarfile',str(path)],stdout=subprocess.PIPE) as p:
-        with tarfile.open(fileobj=p.stdout,mode='r|*') as tar:
-            for member in tar:
-                if not member.isfile() or Path(member.name).name not in ({'storcli2'} if expected=='storcli2' else {'storcli64','storcli'}): continue
-                with tar.extractfile(member) as f: header=f.read(20)
-                if len(header)<20 or header[:4]!=b'\x7fELF' or header[4]!=2 or header[5] not in (1,2):
-                    raise ValueError(f'{path}: invalid 64-bit ELF: {member.name}')
-                machine=int.from_bytes(header[18:20],'little' if header[5]==1 else 'big')
-                if machine!=MACHINES[arch]: error=f'{path}: wrong ELF machine {machine} for {arch}'
-                found+=1
-        # Drain any compressed tar padding before waiting.
-        p.stdout.read()
-        if p.wait(): raise ValueError(f'{path}: cannot read DEB')
-    if error: raise ValueError(error)
-    if not found: raise ValueError(f'{path}: no StorCLI executable found')
-if __name__=='__main__':
-    validate(sys.argv[1],sys.argv[2])
+    def field(key):
+        return subprocess.check_output(['dpkg-deb','-f',str(path),key],text=True,timeout=15).strip()
+    pkg,declared=field('Package'),field('Architecture')
+    if declared not in (arch,'all'):
+        raise ValueError(f'{pkg} 声明为 {declared}，与目标 {arch} 不符')
+    expected={'storcli2'} if pkg.startswith('storcli2') else {'storcli64','storcli'}
+    found=set()
+    total=0
+    with subprocess.Popen(['dpkg-deb','--fsys-tarfile',str(path)],stdout=subprocess.PIPE) as proc:
+        try:
+            with tarfile.open(fileobj=proc.stdout,mode='r|') as tar:
+                for member in tar:
+                    total+=member.size
+                    if total>2**30: raise ValueError("DEB 解压体积超限")
+                    if not member.isfile(): continue
+                    with tar.extractfile(member) as f: header=f.read(64)
+                    if not header.startswith(b'\x7fELF'): continue
+                    if len(header)<64 or header[4:7]!=b'\x02\x01\x01':
+                        raise ValueError('不支持的 ELF 格式 '+member.name)
+                    machine=int.from_bytes(header[18:20],'little')
+                    if machine!=MACHINES[arch]:
+                        actual={62:'amd64',183:'arm64'}.get(machine,'未知')
+                        raise ValueError(f'{member.name} 为 {actual}，与目标 {arch} 不符')
+                    found.add(Path(member.name).name)
+            while proc.stdout.read(65536): pass
+            if proc.wait(): raise ValueError('DEB 数据损坏')
+        except Exception:
+            proc.kill()
+            raise
+    if not found: raise ValueError('无可核实的 ELF 架构，请放入文件库')
+    if pkg.startswith('storcli') and not found & expected: raise ValueError('缺少匹配的 StorCLI 主程序')
+    return arch
+if __name__=='__main__': validate(sys.argv[1],sys.argv[2])

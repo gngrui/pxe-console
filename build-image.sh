@@ -75,8 +75,8 @@ for deb in "${DEBS[@]}"; do
     debarch=$(dpkg-deb -f "$deb" Architecture)
     pkg=$(dpkg-deb -f "$deb" Package)
     [[ "$debarch" == "$ARCH" || "$debarch" == all ]] || { echo "错误：$deb 架构 $debarch 不匹配 $ARCH"; exit 1; }
+    python3 "$BASE/validate_storcli.py" "$deb" "$ARCH"
     if [[ "${pkg,,}" == *storcli* ]]; then
-        python3 "$BASE/validate_storcli.py" "$deb" "$ARCH"
         if [[ "${pkg,,}" == storcli2* ]]; then storcli2_found=1; else storcli_found=1; fi
     fi
     printf '%s\n' "$pkg" >> local-packages.txt
@@ -103,9 +103,6 @@ NET
 cp "$BASE/agent/agent.py" config/includes.chroot/usr/local/sbin/pxe-agent
 cp "$BASE/agent/fleet_disk.py" config/includes.chroot/usr/local/sbin/
 cp "$BASE/agent/redfish.py" config/includes.chroot/usr/local/sbin/
-if [[ "$ARCH" == amd64 && -f /etc/pxe-console/SCELNX_64 ]]; then
-    install -m755 /etc/pxe-console/SCELNX_64 config/includes.chroot/usr/local/sbin/
-fi
 cp /etc/pxe-console/fleet.crt config/includes.chroot/etc/pxe-fleet.crt
 cp "$BASE/agent/pxe-agent.service" config/includes.chroot/etc/systemd/system/
 cp /etc/pxe-console/agent.json config/includes.chroot/etc/pxe-agent.json
@@ -203,10 +200,6 @@ grep -q '/usr/local/sbin/pxe-agent$' image-files.txt
 if [[ -z "$PARENT" ]]; then
     grep -q '/usr/local/sbin/redfish.py$' image-files.txt
     grep -q '/etc/pxe-fleet.crt$' image-files.txt
-    if grep -qx pxe-stream local-packages.txt; then
-        grep -q '/usr/bin/stream$' image-files.txt
-        grep -q '/usr/share/pxe-stream/stream.c$' image-files.txt
-    fi
 fi
 (cd "$STAGE"; sha256sum vmlinuz initrd.img filesystem.squashfs > SHA256SUMS)
 chmod -R a+rX "$STAGE"

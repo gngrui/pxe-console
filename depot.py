@@ -117,3 +117,23 @@ def chunk(h,data,p,op,arg):
             os.link(part,p)
             part.unlink()
     return h.send(dict(offset=offset+length))
+
+def seed(data):
+    """Seed once without overwriting locally maintained files."""
+    marker=data/'.library-017'
+    if marker.exists(): return
+    root=data/'repository'
+    agent=Path(__file__).parent/'agent'
+    folder=root/'tools'/'STREAM'
+    for p in (root,root/'tools',folder,root/'tools'/'BIOS'):
+        if p.is_symlink(): raise ValueError("请使用真实文件库目录")
+        p.mkdir(exist_ok=True)
+    src=(agent/'stream.c').read_text()
+    script=(agent/'stream.sh').read_text().replace('src=/usr/share/pxe-stream/stream.c',
+        """src="$tmp/stream.c"
+cat >"$src" <<'FLEET_STREAM'
+"""+src+"\nFLEET_STREAM")
+    for name,text in [('stream.sh',script),('stream.c',src)]:
+        if not (folder/name).exists():
+            with (folder/name).open('x') as f: f.write(text)
+    marker.touch()

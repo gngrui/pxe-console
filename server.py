@@ -17,6 +17,7 @@ from urllib.parse import urlsplit, parse_qs
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.getenv("PXE_DATA", "/var/lib/pxe-console"))
 DATA.mkdir(parents=True, exist_ok=True)
+depot.seed(DATA)
 catalog = Catalog(BASE, DATA)
 kernel = Kernel(DATA, Path(os.getenv("PXE_SOURCE_DIR", "/usr/src")))
 CONF = Path(os.getenv("PXE_CONF", "/etc/pxe-console"))
@@ -72,9 +73,6 @@ with db() as c:
     compiler.init(c)
     c.execute(
         "CREATE TABLE IF NOT EXISTS bindings(token TEXT PRIMARY KEY,owner TEXT,arch TEXT,version TEXT)"
-    )
-    c.execute(
-        "CREATE TABLE IF NOT EXISTS presets(arch TEXT,name TEXT,vals TEXT,PRIMARY KEY(arch,name))"
     )
     for key in ["parent", "kind", "digest", "inputs"]:
         if key not in {x[1] for x in c.execute("pragma table_info(images)")}:
@@ -585,7 +583,6 @@ class Handler(BaseHTTPRequestHandler):
                 snapshot["bindings"] = query(
                     "SELECT DISTINCT owner,version FROM bindings"
                 )
-                snapshot["presets"] = query("SELECT * FROM presets")
                 return self.send(snapshot)
             if path == "/api/package-config" and not post:
                 return self.send(catalog.view())
@@ -660,21 +657,6 @@ class Handler(BaseHTTPRequestHandler):
                             (int(b["id"]),),
                         ).rowcount:
                             raise ValueError("仅能撤回排队任务")
-                    elif op == "preset":
-                        name = b["name"].strip()
-                        if not 1 <= len(name) <= 64:
-                            raise ValueError("预设名称不合法")
-                        archdir(b["arch"])
-                        if b.get("remove"):
-                            c.execute(
-                                "DELETE FROM presets WHERE arch=? AND name=?",
-                                (b["arch"], name),
-                            )
-                        else:
-                            c.execute(
-                                "INSERT OR REPLACE INTO presets VALUES(?,?,?)",
-                                (b["arch"], name, json.dumps(b["values"])),
-                            )
                     elif op == "clean":
                         if DEMO or compiler.busy(c):
                             raise ValueError("不可清理")

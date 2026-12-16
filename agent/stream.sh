@@ -8,7 +8,7 @@ loops=${3:-10}
 [[ $threads =~ ^[1-9][0-9]{0,3}$ && $size =~ ^[1-9][0-9]{0,3}$ && $loops =~ ^[1-9][0-9]{0,2}$ ]] || exit 2
 (( threads <= $(nproc) && size >= 16 && size <= 4096 && loops >= 3 && loops <= 100 )) || { echo '请检查线程数、数组大小及轮数'; exit 2; }
 (( size*3*2048 < $(awk '/MemAvailable:/{print $2}' /proc/meminfo) )) || { echo '可用内存不足，三个数组需低于可用内存的一半'; exit 1; }
-command -v gcc >/dev/null || { echo '请在镜像 APT 区启用 STREAM 依赖 gcc libc6-dev libgomp1'; exit 1; }
+command -v gcc >/dev/null || { echo '请安装编译依赖 gcc libc6-dev libgomp1'; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 src=/usr/share/pxe-stream/stream.c
