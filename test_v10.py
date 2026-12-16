@@ -152,7 +152,7 @@ def test(folder):
     def submit(scan):
         inv = dict(
             boot_id="test",
-            agent_version="0.10.1",
+            agent_version="0.11.2",
             serial="SAMPLE",
             disks={},
             network=[],
@@ -250,7 +250,9 @@ def test(folder):
             p.fill("#key", "demo")
             p.press("#key", "Enter")
             p.click("[data-detail]")
-            p.click("[data-hwtab=rf]")
+            p.click("[data-hwtab=firmware]")
+            assert "BMC 当前值" in p.inner_text("#hwBody") and "UEFI" in p.inner_text("#hwBody")
+            p.click("#openBiosRf")
             assert "UEFI" in p.inner_text("#hwBody")
             if os.getenv("SCREENSHOT"):
                 p.screenshot(path=os.environ["SCREENSHOT"])

@@ -232,7 +232,73 @@ FIELDS = set(
 )
 
 
+def resource_link(client, obj):
+    if isinstance(obj, dict):
+        obj = obj.get("@odata.id")
+    if not isinstance(obj, str):
+        return ""
+    try:
+        u = urlsplit(obj)
+        if u.netloc and u.scheme == "https" and u.hostname == client.d["service"] and (u.port or 443) == client.d["port"]:
+            obj = u.path
+    except ValueError:
+        return ""
+    return obj if validpath(obj) else ""
+
+
+def read_bios(client, system, path, out):
+    """Read live settings before the large inventory walk. Never substitute pending values."""
+    def attributes(resource):
+        values = resource.get("Attributes")
+        if not isinstance(values, dict):
+            return {}
+        return {
+            k[:160]: str(v)[:256] for k, v in list(values.items())[:4096]
+            if isinstance(v, (str, int, float, bool))
+            and not re.search("pass|pwd|secret|key|token|credential|community|chap|cert|private", k, re.I)
+        }
+
+    def get(uri, kind):
+        try:
+            status, data = client.request(uri)
+        except (OSError, ValueError, http.client.HTTPException):
+            status, data = 0, {}
+        out["bios_checks"].append([kind, status])
+        if status != 200 or not isinstance(data, dict):
+            return {}, status
+        return data, status
+
+    child = system.get("Bios") or system.get("BIOS") or {}
+    resource = child if isinstance(child, dict) else {}
+    current = attributes(resource)
+    fallback = path.split("?")[0].rstrip("/") + "/Bios"
+    source = "inline"
+    if not current:
+        candidates = [resource_link(client, child), fallback, fallback + "/"]
+        for uri in dict.fromkeys(candidates):
+            if not uri or uri.rstrip("/").lower().endswith("/settings"):
+                continue
+            resource, status = get(uri, "Bios")
+            source = "standard" if uri.rstrip("/") == fallback else "link"
+            current = attributes(resource)
+            if current or status not in (404, 405):
+                break
+    if current:
+        out["bios"] = current
+        out["bios_source"] = source
+        out["types"].append("Bios")
+    settings = resource.get("@Redfish.Settings")
+    if isinstance(settings, dict):
+        uri = resource_link(client, settings.get("SettingsObject"))
+        if uri:
+            pending, code = get(uri, "Settings")
+            if code != 200:
+                out["errors"].append(["Settings", code])
+            out["bios_settings"] = attributes(pending)
+
+
 def collect(client, root, out):
+    out.update(bios_checks=[], bios_settings={}, bios_source="")
     todo = deque()
     seen = set()
 
@@ -240,21 +306,27 @@ def collect(client, root, out):
         for key, value in node.items():
             if key == "Members@odata.nextLink" and validpath(value):
                 todo.append((kind, value))
-            if key not in LINKS:
+            if key not in LINKS or key == "Bios":
                 continue
             for child in value if isinstance(value, list) else [value]:
                 if not isinstance(child, dict):
                     continue
                 name = kind if key == "Members" else key
-                path = child.get("@odata.id")
+                path = resource_link(client, child)
                 if validpath(path):
-                    todo.append((name, path))
+                    if name == "Systems":
+                        todo.appendleft((name, path))
+                    else:
+                        todo.append((name, path))
 
     links(root, "Root")
-    if not todo:
+    missing_links = not todo
+    if not any(kind == "Systems" for kind, _ in todo):
+        todo.appendleft(("Systems", "/redfish/v1/Systems"))
+    if missing_links:
         todo.extend(
             (k, "/redfish/v1/" + k)
-            for k in ["Systems", "Chassis", "Managers", "UpdateService"]
+            for k in ["Chassis", "Managers", "UpdateService"]
         )
     while todo and len(seen) < 180 and time.monotonic() < client.deadline:
         kind, path = todo.popleft()
@@ -269,6 +341,8 @@ def collect(client, root, out):
         if status != 200 or not isinstance(node, dict):
             out["errors"].append([kind, status])
             continue
+        if kind == "Systems" and "Members" not in node and not out["bios"] and len(out["bios_checks"]) < 12:
+            read_bios(client, node, path, out)
         links(node, kind)
         if isinstance(node.get("Links"), dict):
             links(node["Links"], kind)
@@ -320,18 +394,12 @@ def collect(client, root, out):
                 for item in node[k][:100]:
                     if isinstance(item, dict):
                         add(k, item)
-        if kind == "Bios" and isinstance(node.get("Attributes"), dict):
-            out["bios"] = {
-                k[:120]: str(v)[:128]
-                for k, v in list(node["Attributes"].items())[:1500]
-                if isinstance(v, (int, str, float, bool))
-                and not re.search(
-                    "pass|secret|key|token|credential|community|chap|cert", k, re.I
-                )
-            }
+    if not out["bios"] and out["bios_checks"]:
+        codes = [code for name, code in out["bios_checks"] if name == "Bios"]
+        out["errors"].append(["Bios", codes[-1] if codes else 0])
     out["state"] = (
         "partial"
-        if todo or out["errors"] or not out["items"] or len(out["items"]) >= 600
+        if todo or out["errors"] or not out["bios"] or not out["items"] or len(out["items"]) >= 600
         else "ok"
     )
 

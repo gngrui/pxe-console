@@ -1,4 +1,10 @@
-# PXE Fleet 管理控制台 0.11.1
+# PXE Fleet 管理控制台 0.11.2
+
+## v0.11.2 带外 BIOS 采集
+
+「硬件详情 → BIOS / BMC」显示 BMC 当前属性、BMC 设置区及 Linux 本地值，三者独立导出。设置区可能包含未生效的配置或与当前值相同的配置。旧版 Agent 已采集的 Redfish BIOS 数据可直接显示。要启用新的路径回退，需完整构建包含新版 Agent 的镜像，重新 PXE 启动，完成设备信任后重新扫描。
+
+Agent 经本机 USB 管理接口访问 BMC，无需给 PXE VM 新增网卡。优先读取首个返回可用 BIOS 属性的系统，支持内嵌数据、BMC 提供的链接及实际系统路径下的 Bios 资源。仅在 BMC 显式提供 SettingsObject 时读取设置区。每个资源最多处理前 4096 项，排除敏感名称和非标量值。未获取数据时检查 Redfish 诊断和 HTTP 状态。脱敏诊断不包含参数值。
 
 ## 内核管理 → 暂存区
 
@@ -15,33 +21,33 @@
 - 管理端共用一个工作区。未暂存的浏览器编辑仅保存在当前页面，切换前请处理。仅提供本地 Git 常用操作。远程同步、变基、冲突手动解决等请在没有后台任务且服务已停止时通过服务器 Git CLI 操作。保留 baseline 标签及历史构建依赖的提交。
 
 
-## 从 v0.10.x 或 v0.11.0 升级
+## 从 v0.10.x 或 v0.11.0 / v0.11.1 升级
 
 先提交编辑内容，等待构建及远程任务结束。服务重启会断开现有网页 SSH 会话。Windows PowerShell 执行
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.11.1.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.11.2.zip" geng@192.168.254.10:/home/geng/
 ssh geng@192.168.254.10
 ```
 
 PXE 虚拟机执行
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.11.1.zip -d /home/geng/PXE-Fleet-v0.11.1 &&
-sudo bash /home/geng/PXE-Fleet-v0.11.1/pxe-console/upgrade.sh &&
+unzip -o /home/geng/PXE-Fleet-v0.11.2.zip -d /home/geng/PXE-Fleet-v0.11.2 &&
+sudo bash /home/geng/PXE-Fleet-v0.11.2/pxe-console/upgrade.sh &&
 sudo systemctl is-active pxe-console
 ```
 
 升级后 Ctrl+F5。升级会备份程序及数据库，手工改动请先另存。Git bundle 不包含厂商 DEB。
 
-## v0.10.1 使用与实机验收
+## v0.11.2 使用与实机验收
 
 **旧镜像兼容性**　v0.10.0 Agent 固定使用 8443。升级后此端口关闭，旧版 v0.10.0 镜像无法上报。请先结束任务，并准备一次完整构建。v0.9.x 原 HTTP 上报仍可用。升级保留原有证书、密钥和凭据库，原 bmc.token 不再使用。不要删除 /etc/pxe-console 中的 vault.key、fleet.key、fleet.crt。
 
 ### 访问与构建
 
 1. 用 http://192.168.254.10:8088/ 打开控制台并按 Ctrl+F5。用原管理员令牌登录。无需手动导入证书。端口 8088 同时接受浏览器 HTTP/WS、iPXE HTTP 和新版 Agent HTTPS。镜像中的管理端公钥证书由构建脚本复制。需确保服务器 IP 和证书匹配、时钟准确。更换管理端证书或 IP 后需重新构建。
-2. 在镜像管理新建 v0.10.1-base，完整构建、冻结基础镜像，选 Debian 默认内核与对应架构的工具。旧基础镜像派生会保留旧版 Agent。成功后指定测试机使用新镜像，重新 PXE 启动。
+2. 在镜像管理新建 v0.11.2-base，完整构建、冻结基础镜像，选 Debian 默认内核与对应架构的工具。旧基础镜像派生会保留旧版 Agent。成功后指定测试机使用新镜像，重新 PXE 启动。
 3. 管理端自动持有 BMC 凭据并在验证已登记的证书指纹后通过 Agent 转发的加密连接登录。Agent 只获得临时会话，直接从本机内部网卡执行 Redfish 读取。首次信任前应核对设备身份。仅在隔离实验网使用专用只读账号。浏览器 HTTP 和 WS 中的管理令牌、输入的密码、终端内容均为明文。信任登记和加密无法替代对 PXE 启动链及客户端的保护。
 
 ### Redfish

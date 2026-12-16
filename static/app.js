@@ -1100,6 +1100,18 @@ function displayHardware(d, active = "overview") {
               .filter((g) => names[t]?.includes(g.name))
               .map(section)
               .join("");
+    if (t === "firmware") {
+      const display = ["Redfish BIOS", "Redfish BIOS 设置区", ...names.firmware];
+      html = '<div class="topo9"><b>' + esc(biosStatus(i.redfish)) +
+        '</b>　<button id="openBiosRf">Redfish 诊断与授权</button></div>' +
+        display.map(name => {
+          const g = groups.find(x => x.name === name);
+          if (!g || (!g.rows.length && name.includes("BIOS"))) return "";
+          const label = {"BIOS 参数":"BIOS 参数 · Linux 本地", "Redfish BIOS":"BIOS 参数 · BMC 当前值",
+                         "Redfish BIOS 设置区":"BMC 设置区 · 可能尚未生效"}[name];
+          return section({...g, name:label || name});
+        }).join("");
+    }
     if (t === "rf")
       html =
         rfPanel(d, i) +
@@ -1115,6 +1127,7 @@ function displayHardware(d, active = "overview") {
       html +=
         '<p class="hw-muted">完整厂商输出保留在原始数据和 JSON 导出中。</p>';
     $("hwBody").innerHTML = html;
+    if (t === "firmware") $("openBiosRf").onclick = () => show("rf");
     if (t === "rf") rfBind(d, i);
     document.querySelectorAll("[data-hwtab]").forEach((b) => {
       b.classList.toggle("active", b.dataset.hwtab === t);
@@ -1134,7 +1147,7 @@ function displayHardware(d, active = "overview") {
     $("scanStamp").textContent = "  已请求扫描，完成后刷新详情";
   });
   $("rescanOne").disabled =
-    !["0.9", "0.10.0", "0.10.1"].includes(i.agent_version) ||
+    !["0.9", "0.10.0", "0.10.1", "0.11.2"].includes(i.agent_version) ||
     ["pending", "running"].includes(d.scan_state);
   show(active);
 }

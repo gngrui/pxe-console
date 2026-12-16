@@ -45,7 +45,7 @@ def extended():
         return p.resolve().name if p.is_symlink() else ""
 
     data = {
-        "agent_version": "0.10.1",
+        "agent_version": "0.11.2",
         "release": os.uname().release,
         "pci_devices": [],
         "modules": [],
@@ -289,7 +289,7 @@ def main():
     proof = hashlib.sha256(secret.encode()).hexdigest()
     inventory = {
         "proof": proof,
-        "agent_version": "0.10.1",
+        "agent_version": "0.11.2",
         "serial": read(dmi + "product_serial"),
         "uuid": read(dmi + "product_uuid"),
         "boot_id": read("/proc/sys/kernel/random/boot_id"),

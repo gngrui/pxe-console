@@ -5,7 +5,7 @@ function scanLabel(d, i) {
       { running: "扫描中", failed: "扫描失败", pending: "等待响应" }[
         d.scan_state
       ] ||
-      (!["0.9", "0.10.0", "0.10.1"].includes(i.agent_version)
+      (!["0.9", "0.10.0", "0.10.1", "0.11.2"].includes(i.agent_version)
         ? "旧 Agent"
         : i.issues?.length
           ? "部分缺失"
@@ -698,6 +698,21 @@ const rfState = {
   ok: "采集完成",
   error: "连接或解析错误",
 };
+function biosStatus(f) {
+  if (!f) return "没有 Redfish 上报，请检查镜像 Agent 版本";
+  const count = Object.keys(f.bios || {}).length;
+  if (count) return "BMC 已读取 " + count + " 项当前 BIOS 参数";
+  if (!["ok","partial"].includes(f.state)) return rfState[f.state] || "尚未完成带外采集";
+  const codes = (f.bios_checks || []).filter(x => x[0] === "Bios");
+  const last = codes.at(-1)?.[1] ?? f.errors?.find(x => x[0] === "Bios")?.[1];
+  return ({
+    0:"BIOS 请求超时或响应解析失败",
+    200:"BIOS 资源未返回可显示的当前属性",
+    401:"BMC 会话无效，请检查 Redfish 授权",
+    403:"BMC 拒绝读取 BIOS，请检查账号权限",
+    404:"BMC 未提供标准 BIOS 资源，可能需要厂商接口",
+  })[last] || (last ? "BIOS 请求返回 HTTP " + last : "未发现可读取的系统 BIOS 资源");
+}
 function rfGroups(f, r, add) {
   if (!f) return;
   add(
@@ -705,6 +720,9 @@ function rfGroups(f, r, add) {
     ["项目", "值"],
     [
       ["状态", rfState[f.state] || "未知"],
+      ["BIOS 采集", biosStatus(f)],
+      ["BIOS 来源", {inline:"内嵌属性", standard:"标准路径", link:"BMC 链接"}[f.bios_source]],
+      ["BIOS 请求", f.bios_checks?.map(x=>x.join(" ")).join(", ")],
       ["USB 描述数", f.type42],
       ["USB 网卡 VID:PID", f.usb?.join(", ")],
       ["接口", f.name],
@@ -717,6 +735,8 @@ function rfGroups(f, r, add) {
     ],
   );
   add("Redfish BIOS", ["属性", "当前值"], Object.entries(f.bios || {}));
+  if (Object.keys(f.bios_settings || {}).length)
+    add("Redfish BIOS 设置区", ["属性", "设置区值（可能尚未生效）"], Object.entries(f.bios_settings));
   const rows = arr(f.items);
   add(
     "Redfish 硬盘",
@@ -789,7 +809,7 @@ function rfGroups(f, r, add) {
 }
 function rfPanel(d, i) {
   const f = i.redfish;
-  if (!f) return "<p>需使用 v0.10.1 完整构建的镜像并等待首次扫描。</p>";
+  if (!f) return "<p>请使用 v0.11.2 完整构建的镜像并等待首次扫描。</p>";
   return (
     '<div class="topo9"><b>' +
     esc(rfState[f.state] || "未知") +
@@ -837,6 +857,9 @@ function rfBind(d, i) {
           ]),
         ];
     }
+    sample.biosChecks = arr(f.bios_checks).map(([kind,status]) =>
+      [kind === "Settings" ? "Settings" : "Bios", Number(status)]);
+    sample.settingsCount = Object.keys(f.bios_settings || {}).length;
     sample.biosCount = Object.keys(f.bios || {}).length;
     downloadFile(
       "redfish-diagnostic.json",
