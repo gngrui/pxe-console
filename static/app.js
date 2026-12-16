@@ -171,7 +171,7 @@ function render() {
       ) +
       '</div><div class="panel"><div class="toolbar"><input id="search" placeholder="搜索 IP / SN / 型号" value="' +
       esc(search) +
-      '"><button id="all">全选当前</button><button id="none">清空选择</button><button data-rescan>重新扫描</button><button data-report>导出硬件</button><button id="streamRun">STREAM 内存带宽</button><button data-assign>指定镜像</button><button id="dispatch" class="primary">下发任务（' +
+      '"><button id="all">全选当前</button><button id="none">清空选择</button><button data-rescan>重新扫描</button><button data-report>导出硬件</button><button data-assign>指定镜像</button><button id="dispatch" class="primary">下发任务（' +
       selected.size +
       "）</button></div>" +
       table(
@@ -382,7 +382,6 @@ function render() {
       selected.clear();
       render();
     };
-    $("streamRun").onclick = () => streamForm([...selected]);
     $("dispatch").onclick = () => dispatch();
   }
   document.querySelectorAll("[data-check]").forEach(
@@ -1009,7 +1008,7 @@ function displayHardware(d, active = "overview") {
       '<span id="scanStamp">' +
       scanLabel(d, i) +
       "</span>" +
-      '</div><div class="hw-export"><button id="rescanOne">重新扫描</button><button id="reloadOne">刷新详情</button><button id="streamOne">STREAM</button><button class="primary" id="reportOne">导出硬件</button></div></div><div class="cards">' +
+      '</div><div class="hw-export"><button id="rescanOne">重新扫描</button><button id="reloadOne">刷新详情</button><button class="primary" id="reportOne">导出硬件</button></div></div><div class="cards">' +
       metric(
         "磁盘（OS 可见）",
         Array.isArray(i.disks?.blockdevices) ? disk.rows.length : "—",
@@ -1107,7 +1106,6 @@ function displayHardware(d, active = "overview") {
   $("scanStamp").dataset.id = d.id;
   $("scanStamp").dataset.stamp = i.scan_received || "";
   $("reportOne").onclick = () => report([d]);
-  $("streamOne").onclick = () => streamForm([d.id]);
   $("reloadOne").onclick = () =>
     detail(d, document.querySelector("[data-hwtab].active")?.dataset.hwtab);
   $("rescanOne").onclick = safe(async () => {
@@ -1118,33 +1116,4 @@ function displayHardware(d, active = "overview") {
     !["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0"].includes(i.agent_version) ||
     ["pending", "running"].includes(d.scan_state);
   show(active);
-}
-
-function streamForm(ids) {
-  if (!ids.length) return notice("请先选择测试设备");
-  const targets = ids.map(id => state.devices.find(d => d.id === id));
-  if (targets.some(d => !d || !online(d))) return alert("仅可选择在线设备");
-  modal('<h2>STREAM · 内存带宽</h2><div class="targets">' +
-    targets.map(d => esc(d.ip + " / " + d.serial)).join("<br>") +
-    '</div><p>测试 Copy、Scale、Add、Triad。会占用 CPU 和内存，请避开其他负载。</p>' +
-    '<label>线程数（0 表示全部可用线程）</label><input id="stThreads" type="number" min="0" max="9999" value="0">' +
-    '<label>单个数组大小（MiB）</label><input id="stSize" type="number" min="16" max="4096" value="256">' +
-    '<label>轮数</label><input id="stLoops" type="number" min="3" max="100" value="10">' +
-    '<p id="stCost"></p><p>建议单个数组至少为参与测试的末级缓存总量的 4 倍。需要 GCC 和 OpenMP。结果保存到执行记录。</p>' +
-    '<button class="primary" id="save">开始测试</button>');
-  const fields = ["stThreads","stSize","stLoops"].map($);
-  $("stSize").oninput=()=> $("stCost").textContent="三个数组合计 "+3*Number($("stSize").value)+" MiB";
-  $("stSize").oninput();
-  $("save").onclick=safe(async()=>{
-    if(fields.some(f=>!f.value || !f.reportValidity()))return;
-    const [threads,size,loops]=fields.map(f=>Number(f.value));
-    const btn=$("save");
-    btn.disabled=true;
-    try {
-      const reply=await api("dispatch",{devices:ids,stream:{threads,size,loops},watch:true});
-      $("modal").close();
-      for(const job of reply.jobs) watchJob(job,null);
-      await refresh();
-    } finally {btn.disabled=false}
-  });
 }

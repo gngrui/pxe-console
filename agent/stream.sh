@@ -2,6 +2,7 @@
 set -euo pipefail
 export LC_ALL=C
 threads=${1:-$(nproc)}
+[[ $threads != 0 ]] || threads=$(nproc)
 size=${2:-256}
 loops=${3:-10}
 [[ $threads =~ ^[1-9][0-9]{0,3}$ && $size =~ ^[1-9][0-9]{0,3}$ && $loops =~ ^[1-9][0-9]{0,2}$ ]] || exit 2
@@ -10,8 +11,7 @@ loops=${3:-10}
 command -v gcc >/dev/null || { echo '请在镜像 APT 区启用 STREAM 依赖 gcc libc6-dev libgomp1'; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-src=/usr/local/share/pxe/stream.c
-# EMBED_SOURCE
+src=/usr/share/pxe-stream/stream.c
 echo "STREAM 5.10 | $(uname -m) | GCC $(gcc -dumpfullversion) | $threads threads | 3 x $size MiB | $loops runs"
 echo '内部测试，未核验官方发布规则。每个数组建议至少为参与测试的末级缓存总量的 4 倍。'
 flags=()

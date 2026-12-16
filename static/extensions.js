@@ -56,7 +56,6 @@ async function catalogPage(root) {
             "　" +
             items.length +
             "</h3>" +
-            (local ? "" : '<div class="toolbar">STREAM 内存带宽 · gcc / libc6-dev / libgomp1 <button class="enableStream">启用默认安装</button></div>') +
             table(
               ["软件包", "目标架构", "版本", "安装策略", "操作"],
               items.map((r, i) =>
@@ -67,7 +66,7 @@ async function catalogPage(root) {
                     esc(r.name) +
                     "</span>",
                   esc(a) + (local && r.arch === "all" ? " (all)" : ""),
-                  local ? esc(r.version || "无效文件") : "构建时解析",
+                  local ? esc(r.version || "无效文件") : r.name === "pxe-stream" ? "5.10-1 · 本地 APT · 内存带宽" : "构建时解析",
                   r.required
                     ? "必需"
                     : r.valid === false
@@ -93,10 +92,6 @@ async function catalogPage(root) {
         })
         .join("") +
       "<p>必需项由系统保留。默认安装可在单次构建中取消。APT 版本及依赖由目标系统在构建时解析。</p>";
-    el(".enableStream").onclick = safe(async () => {
-      await api("catalog",{arch:a,op:"enable-stream"});
-      await draw();
-    });
     list.querySelectorAll("[data-pick],[data-drop]").forEach((ctrl) => {
       const [source, i] = (ctrl.dataset.pick || ctrl.dataset.drop).split(":"),
         name = data[source][a][i].name;
@@ -213,7 +208,7 @@ async function image(importing, chosen = 0, parent = "") {
       .map(
         (source) =>
           "<h3>" +
-          (source === "apt" ? "APT 软件源 · STREAM 需 gcc、libc6-dev 和 libgomp1" : "本地 DEB") +
+          (source === "apt" ? "APT 软件源" : "本地 DEB") +
           '</h3><div class="choices">' +
           cfg[source][a]
             .map(

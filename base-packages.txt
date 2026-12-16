@@ -1,1 +1,1 @@
-openssh-server python3 util-linux sudo iproute2 ifupdown isc-dhcp-client pciutils usbutils lsof smartmontools nvme-cli ethtool dmidecode lm-sensors ipmitool freeipmi-tools curl less nano efibootmgr gcc libc6-dev libgomp1
+openssh-server python3 util-linux sudo iproute2 ifupdown isc-dhcp-client pciutils usbutils lsof smartmontools nvme-cli ethtool dmidecode lm-sensors ipmitool freeipmi-tools curl less nano efibootmgr pxe-stream

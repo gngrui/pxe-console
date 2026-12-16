@@ -54,9 +54,12 @@ class Catalog:
             cfg = json.loads(self.path.read_text())
             for arch in ARCHES:
                 if not cfg[arch].get("tools12"):
-                    for name in ("efibootmgr","gcc","libc6-dev","libgomp1"):
+                    for name in ("efibootmgr",):
                         cfg[arch]["apt"].setdefault(name, True)
                     cfg[arch]["tools12"] = True
+                if not cfg[arch].get("stream121"):
+                    cfg[arch]["apt"].setdefault("pxe-stream", True)
+                    cfg[arch]["stream121"] = True
             return cfg
         return {
             a: {
@@ -64,7 +67,7 @@ class Catalog:
                     n: True
                     for n in (self.base / "base-packages.txt").read_text().split()
                 },
-                "local": {}, "tools12": True,
+                "local": {}, "tools12": True, "stream121": True,
             }
             for a in ARCHES
         }
@@ -117,9 +120,7 @@ class Catalog:
             config = self.config()
             c = config[arch]
             local = self.local(arch, c)
-            if op == "enable-stream":
-                c["apt"].update(dict.fromkeys(("gcc","libc6-dev","libgomp1"),True))
-            elif op == "upload":
+            if op == "upload":
                 folder = self.data / "uploads" / arch
                 folder.mkdir(parents=True, exist_ok=True)
                 with tempfile.TemporaryDirectory(dir=folder) as tmp:

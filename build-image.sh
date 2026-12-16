@@ -88,6 +88,9 @@ for deb in "${DEBS[@]}"; do
     printf 'Local DEB: %s %s (%s)\n' "$pkg" "$ver" "$debarch"
 done
 
+if grep -qx pxe-stream config/package-lists/custom.list.chroot; then
+    bash "$BASE/agent/package-stream.sh" config/packages.chroot/pxe-stream_5.10-1_all.deb
+fi
 shopt -u nullglob
 printf '\n' >> config/package-lists/custom.list.chroot
 cat local-packages.txt >> config/package-lists/custom.list.chroot
@@ -102,8 +105,6 @@ DHCP=ipv4
 NET
 cp "$BASE/agent/agent.py" config/includes.chroot/usr/local/sbin/pxe-agent
 cp "$BASE/agent/redfish.py" config/includes.chroot/usr/local/sbin/
-install -D -m755 "$BASE/agent/stream.sh" config/includes.chroot/usr/local/bin/stream
-install -D -m644 "$BASE/agent/stream.c" config/includes.chroot/usr/local/share/pxe/stream.c
 if [[ "$ARCH" == amd64 && -f /etc/pxe-console/SCELNX_64 ]]; then
     install -m755 /etc/pxe-console/SCELNX_64 config/includes.chroot/usr/local/sbin/
 fi
@@ -204,7 +205,10 @@ grep -q '/usr/local/sbin/pxe-agent$' image-files.txt
 if [[ -z "$PARENT" ]]; then
     grep -q '/usr/local/sbin/redfish.py$' image-files.txt
     grep -q '/etc/pxe-fleet.crt$' image-files.txt
-    grep -q '/usr/local/bin/stream$' image-files.txt
+    if grep -qx pxe-stream config/package-lists/custom.list.chroot; then
+        grep -q '/usr/bin/stream$' image-files.txt
+        grep -q '/usr/share/pxe-stream/stream.c$' image-files.txt
+    fi
 fi
 (cd "$STAGE"; sha256sum vmlinuz initrd.img filesystem.squashfs > SHA256SUMS)
 chmod -R a+rX "$STAGE"

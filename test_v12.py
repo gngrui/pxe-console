@@ -35,24 +35,18 @@ with tempfile.TemporaryDirectory() as d:
         p.on("pageerror",lambda e:errors.append(str(e)))
         p.on("dialog",lambda q:(errors.append(q.message),q.dismiss()))
         p.goto(url)
-        p.wait_for_selector("#streamRun")
+        p.wait_for_selector("#dispatch")
         assert not p.locator("#key,#rfGlobal").count()
         inv=dict(agent_version="0.12.0",serial="LAB12",boot_id="new",model="Server")
         ack=post(dict(inventory=inv,scan_state="running"))
         assert not ack["rf"]["enabled"]
         p.wait_for_selector("[data-detail]")
-        p.click("[data-check]")
-        p.click("#streamRun")
-        p.fill("#stThreads","1")
-        p.fill("#stSize","16")
-        p.fill("#stLoops","3")
-        p.click("#save")
-        p.wait_for_selector("#modal",state="hidden")
-        job=post(dict(device=ack["device"],boot_id="new"))["job"]
-        command=job["steps"][0]["body"]
-        # Exclude only the output relay which requires a real installed Agent.
-        command=command[command.index("set -- 1 16 3"):]
-        output=subprocess.check_output(["bash","-c",command],text=True,timeout=60)
+        assert not p.locator("#streamRun,#streamOne").count()
+        deb=Path(d)/"stream.deb"
+        subprocess.check_call(["bash","agent/package-stream.sh",deb])
+        subprocess.check_call(["dpkg-deb","-x",deb,d])
+        cmd=(Path(d)/"usr/bin/stream").read_text().replace("src=/usr/","src="+d+"/usr/")
+        output=subprocess.check_output(["bash","-c",cmd,"stream","1","16","3"],text=True,timeout=60)
         assert "Solution Validates" in output and output.count("GB/s")>=4
         print(output[-125:])
         assert not errors,errors

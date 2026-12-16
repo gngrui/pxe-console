@@ -890,20 +890,7 @@ class Handler(BaseHTTPRequestHandler):
                 jobs = []
                 with db() as c:
                     c.execute("BEGIN IMMEDIATE")
-                    if b.get("stream"):
-                        opts = b["stream"]
-                        params = [int(opts[k]) for k in ("threads","size","loops")]
-                        if not (0 <= params[0] <= 9999 and 16 <= params[1] <= 4096 and 3 <= params[2] <= 100):
-                            raise ValueError("STREAM 参数无效")
-                        name = "STREAM 内存带宽"
-                        source = (BASE/"agent/stream.c").read_text()
-                        shell = (BASE/"agent/stream.sh").read_text().replace("# EMBED_SOURCE",
-                            """src="$tmp/stream.c"
-cat >"$src" <<'PXE_STREAM_C'
-""" + source + "\nPXE_STREAM_C")
-                        args = [str(x) if x else '"$(nproc)"' for x in params]
-                        steps = [dict(name=name, timeout=900, body="set -- "+" ".join(args)+"\n"+shell)]
-                    elif b.get("script"):
+                    if b.get("script"):
                         row = c.execute(
                             "SELECT * FROM scripts WHERE id=?", (int(b["script"]),)
                         ).fetchone()
