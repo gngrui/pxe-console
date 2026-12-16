@@ -213,8 +213,6 @@ def browser(d):
         errors = []
         p.on("pageerror", lambda e: errors.append(str(e)))
         p.goto(URL[:-4])
-        p.fill("#key", "test")
-        p.press("#key", "Enter")
         p.click("[data-page=builds]")
         p.wait_for_selector('[data-live="2"]')
         p.wait_for_function(

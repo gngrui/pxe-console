@@ -145,8 +145,6 @@ def test(d):
         p.on("pageerror", lambda e: errors.append(str(e)))
         p.on("dialog", lambda x: x.accept())
         p.goto(url)
-        p.fill("#key", "demo")
-        p.press("#key", "Enter")
         p.click(f'[data-detail="{key}"]')
         p.click("[data-hwtab=raid]")
         assert "000013" in p.inner_text("#hwBody") and "/dev/sdb" in p.inner_text(

@@ -165,8 +165,6 @@ def browser(d):
                 ),
             )
             p.goto("http://127.0.0.1:18994/")
-            p.fill("#key", "demo")
-            p.press("#key", "Enter")
             p.click("[data-page=kernel]")
             p.click(".load")
             p.click(".names")

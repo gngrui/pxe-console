@@ -102,8 +102,6 @@ def check(d):
 
             p.on("dialog", dialog)
             p.goto("http://127.0.0.1:18993/")
-            p.fill("#key", "demo")
-            p.press("#key", "Enter")
             p.click("[data-page=kernel]")
             p.click(".names")
             p.click(".files button")
@@ -138,9 +136,6 @@ def check(d):
             p.wait_for_selector(".indexPanel:has-text('(1)')")
             assert graph()["head"] == b and b"first" in k.git("diff","--cached")
             p.reload()
-            if p.locator("#key").is_visible():
-                p.fill("#key","demo")
-                p.press("#key","Enter")
             p.click("[data-page=kernel]")
             p.click(".indexPanel")
             p.click("[data-unstage]")

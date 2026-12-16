@@ -102,7 +102,11 @@ DHCP=ipv4
 NET
 cp "$BASE/agent/agent.py" config/includes.chroot/usr/local/sbin/pxe-agent
 cp "$BASE/agent/redfish.py" config/includes.chroot/usr/local/sbin/
-cp "$BASE/agent/bmc-network.service" config/includes.chroot/etc/systemd/system/
+install -D -m755 "$BASE/agent/stream.sh" config/includes.chroot/usr/local/bin/stream
+install -D -m644 "$BASE/agent/stream.c" config/includes.chroot/usr/local/share/pxe/stream.c
+if [[ "$ARCH" == amd64 && -f /etc/pxe-console/SCELNX_64 ]]; then
+    install -m755 /etc/pxe-console/SCELNX_64 config/includes.chroot/usr/local/sbin/
+fi
 cp /etc/pxe-console/fleet.crt config/includes.chroot/etc/pxe-fleet.crt
 cp "$BASE/agent/pxe-agent.service" config/includes.chroot/etc/systemd/system/
 cp /etc/pxe-console/agent.json config/includes.chroot/etc/pxe-agent.json
@@ -141,7 +145,7 @@ fi
 command -v python3
 
 if [ -x /usr/sbin/sshd ]; then systemctl enable ssh; fi
-systemctl enable systemd-networkd bmc-network.service pxe-agent
+systemctl enable systemd-networkd pxe-agent
 # Generate distinct host keys at each live boot.
 rm -f /etc/ssh/ssh_host_*
 mkdir -p /etc/systemd/system/ssh.service.d
@@ -200,7 +204,7 @@ grep -q '/usr/local/sbin/pxe-agent$' image-files.txt
 if [[ -z "$PARENT" ]]; then
     grep -q '/usr/local/sbin/redfish.py$' image-files.txt
     grep -q '/etc/pxe-fleet.crt$' image-files.txt
-    grep -q '/systemd-networkd.service.wants/bmc-network.service$' image-files.txt
+    grep -q '/usr/local/bin/stream$' image-files.txt
 fi
 (cd "$STAGE"; sha256sum vmlinuz initrd.img filesystem.squashfs > SHA256SUMS)
 chmod -R a+rX "$STAGE"

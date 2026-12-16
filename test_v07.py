@@ -102,8 +102,6 @@ def check(root):
         p.on("pageerror", lambda e: errors.append(str(e)))
         p.set_default_timeout(4000)
         p.goto(f"http://127.0.0.1:{http.server_port}")
-        p.fill("#key", "demo")
-        p.press("#key", "Enter")
         p.click("[data-page=tree]")
         p.click("[data-derive]")
         assert (

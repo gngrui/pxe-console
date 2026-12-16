@@ -51,14 +51,20 @@ class Catalog:
 
     def config(self):
         if self.path.exists():
-            return json.loads(self.path.read_text())
+            cfg = json.loads(self.path.read_text())
+            for arch in ARCHES:
+                if not cfg[arch].get("tools12"):
+                    for name in ("efibootmgr","gcc","libc6-dev","libgomp1"):
+                        cfg[arch]["apt"].setdefault(name, True)
+                    cfg[arch]["tools12"] = True
+            return cfg
         return {
             a: {
                 "apt": {
                     n: True
                     for n in (self.base / "base-packages.txt").read_text().split()
                 },
-                "local": {},
+                "local": {}, "tools12": True,
             }
             for a in ARCHES
         }
@@ -111,7 +117,9 @@ class Catalog:
             config = self.config()
             c = config[arch]
             local = self.local(arch, c)
-            if op == "upload":
+            if op == "enable-stream":
+                c["apt"].update(dict.fromkeys(("gcc","libc6-dev","libgomp1"),True))
+            elif op == "upload":
                 folder = self.data / "uploads" / arch
                 folder.mkdir(parents=True, exist_ok=True)
                 with tempfile.TemporaryDirectory(dir=folder) as tmp:

@@ -175,128 +175,14 @@ def test(folder):
         pin = sample["pin"]
         device = submit(sample)
 
-        def admin(op, **kw):
-            return post("/api/bmc", dict(device=device, op=op, pin=pin, **kw))
-
-        def fetch(info, path, secret=secret):
-            return rf.broker(
-                url,
-                context,
-                "demo-agent",
-                dict(
-                    device=device,
-                    pin=info["pin"],
-                    host=info["service"],
-                    port=info["port"],
-                    path=path,
-                    secret=secret,
-                ),
-                info,
-            )
-
-        path = "/redfish/v1/SessionService/Sessions"
-        admin("save", scope="default", user="monitor", password="test-secret")
-        assert not fetch(sample, path)
-        post("/api/bmc", dict(op="batch", ids=[dict(device=device, pin=pin)]))
-        assert not fetch(dict(sample, pin="changed"), path) and not fetch(
-            sample, path, secret="wrong"
-        )
-        scan = rf.scan(fetch)
-        assert (
-            scan["state"] == "ok"
-            and scan["bios"] == {"BootMode": "UEFI"}
-            and Mock.closed == 1
-        ), scan
-        d.update(suma_model="R6240H0", local_only=True)
-        scan = rf.scan(fetch)
-        assert scan["bios"] == {"BootMode":"UEFI"} and scan["bios_source"] == "suma", scan
-        assert scan["bios_sd"] == {"SMT":"Auto"} and scan["bios_settings"] == {"SMT":"Disabled"}
-        assert scan["host_enabled"] and scan["host_type"] == "NetworkHostInterface"
-        assert Mock.closed == 2 and "private" not in str(scan)
-        submit(scan)
-        assert "test-secret" not in (folder / "db.sqlite").read_bytes().decode(
-            errors="ignore"
-        )
-        admin("save", scope="local", user="monitor", password="wrong")
-        admin("approve")
-        assert rf.scan(fetch)["state"] == "blocked" and fetch(sample, path) == {
-            "blocked": True
-        }
-        admin("delete", scope="local")
-        assert rf.scan(fetch)["state"] == "ok"
-        secret = "new-boot"
-        proof = hashlib.sha256(secret.encode()).hexdigest()
-        submit(sample)
-        assert fetch(sample, path, secret)["token"] == "temp"
-        admin("policy", enabled=True, auto=False, hours=1, interval=90)
-        assert not fetch(sample, path, secret)
-        admin("policy", enabled=True, auto=True, hours=0, interval=300)
-        submit(scan)
-        admin("revoke")
-        assert not fetch(sample, path, secret)
-    print(
-        "PASS SMBIOS, TLS, pin and pairing, encrypted profiles, override, lockout, fallback and session cleanup"
-    )
-    if os.getenv("CHROMIUM"):
-        from playwright.sync_api import sync_playwright
-
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(
-                executable_path=os.environ["CHROMIUM"], args=["--no-sandbox"]
-            )
-            p = browser.new_page(
-                ignore_https_errors=True, viewport={"width": 1440, "height": 900}
-            )
-            p.set_default_timeout(4000)
-            dialogs = []
-
-            def record(dialog):
-                dialogs.append(dialog.message)
-                dialog.dismiss()
-
-            p.on("dialog", record)
-            p.goto(url.replace("https:", "http:"))
-            p.fill("#key", "demo")
-            p.press("#key", "Enter")
-            p.click("[data-detail]")
-            p.click("[data-hwtab=firmware]")
-            assert "BMC 当前值" in p.inner_text("#hwBody") and "UEFI" in p.inner_text("#hwBody")
-            p.click("#openBiosRf")
-            assert "UEFI" in p.inner_text("#hwBody")
-            if os.getenv("SCREENSHOT"):
-                p.screenshot(path=os.environ["SCREENSHOT"])
-            with p.expect_download() as dl:
-                p.click("#rfSample")
-            text = dl.value.path().read_text()
-            assert (
-                "Internal" in text
-                and "sensitive" not in text
-                and "DISKTEST" not in text
-                and "127.0.0.1" not in text
-                and "Drives" in text
-            )
-            p.click("#rfSetup")
-
-            p.wait_for_selector('#rfStatus:has-text("全局 已设置")')
-            p.click("#closeModal")
-            p.click("#rfGlobal")
-            p.wait_for_selector("#rfInterval")
-            p.fill("#rfInterval", "90")
-            p.click("[data-rf=policy]")
-            p.wait_for_selector("#rfStatus:has-text('已更新')")
-            assert admin("status")["interval"] == 90
-            if os.getenv("RF_SHOT"):
-                p.screenshot(path=os.getenv("RF_SHOT"))
-            p.click("#closeModal")
-            p.click("#logout")
-            p.fill("#key","demo")
-            p.click("#signin")
-            p.wait_for_selector("#rfGlobal")
-            assert not dialogs, dialogs
-            browser.close()
-            print(
-                "PASS HTTP Chromium and HTTPS Agent on one port, hardware tab, diagnostic privacy, credentials UI"
-            )
+        for route in ("/api/bmc", "/agent/bmc"):
+            try:
+                post(route, dict(device=device,op="status"))
+                raise AssertionError("unexpected Redfish access")
+            except urllib.error.HTTPError as err:
+                assert err.code == 403
+        assert not post("/agent/checkin",dict(device=device, boot_id="test"))["rf"]["enabled"]
+        print("PASS TLS check-in and disabled Redfish endpoints")
     app.shutdown()
     m.shutdown()
 

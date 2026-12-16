@@ -58,8 +58,6 @@ def test(d):
                 p.screenshot(path=os.environ["SHOTS"] + "/PXE-v0.8-" + n + ".png")
 
         p.goto(f"http://127.0.0.1:{http.server_port}")
-        p.fill("#key", "demo")
-        p.press("#key", "Enter")
         p.click("[data-page=tree]")
         p.wait_for_selector(".child")
         assert p.locator(".family section").first.evaluate(

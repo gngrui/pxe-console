@@ -68,18 +68,6 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS previews(job INTEGER PRIMARY KEY,key TEXT,idx INTEGER,output TEXT);
     CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,device TEXT,name TEXT,steps TEXT,status TEXT,results TEXT,created REAL,updated REAL);
     """)
-    # Seed editable tasks once. They run on the selected client only after dispatch.
-    if not DEMO and (BASE/"agent/suma_task.py").is_file():
-        import base64
-        source = base64.b64encode((BASE/"agent/redfish.py").read_bytes()).decode()
-        task = (BASE/"agent/suma_task.py").read_text()
-        for install, label in enumerate(("只读检测", "临时安装采集模块（重启 Agent）")):
-            name = "曙光 Redfish v1.3 · " + label
-            body = ("python3 - <<'PY_SUMA'\nimport base64\ninstall = " + str(bool(install))
-                    + "\nsource = base64.b64decode('" + source + "')\n"
-                    + "__name__ = 'pxe_task'\nexec(compile(source,'redfish.py','exec'),globals())\n" + task + "\nPY_SUMA\n")
-            c.execute("INSERT INTO scripts(name,body,timeout) SELECT ?,?,60 WHERE NOT EXISTS "
-                      "(SELECT 1 FROM scripts WHERE name=?)", (name,body,name))
     compiler.init(c)
     c.execute(
         "CREATE TABLE IF NOT EXISTS bindings(token TEXT PRIMARY KEY,owner TEXT,arch TEXT,version TEXT)"
@@ -445,7 +433,11 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if not post and path.startswith("/boot/"):
                 return self.send(boot(path.split("/")[-1], q), kind="text/plain")
-            if not self.authorized(AGENT if path.startswith("/agent/") else ADMIN):
+            origin = self.headers.get("Origin")
+            web = (path.startswith("/api/") and self.headers.get("X-PXE-Console") == "web"
+                   and self.headers.get("Sec-Fetch-Site","same-origin") in ("same-origin","none")
+                   and (not origin or origin in ("http://"+self.headers.get("Host",""),"https://"+self.headers.get("Host",""))))
+            if not web and not self.authorized(AGENT if path.startswith("/agent/") else ADMIN):
                 return self.send({"error": "未授权"}, 401)
             if post and path == "/api/upload-deb":
                 length = int(self.headers.get("Content-Length", 0))
@@ -461,25 +453,8 @@ class Handler(BaseHTTPRequestHandler):
                 if n > 16 * 1024 * 1024:
                     return self.send({"error": "请求过大"}, 413)
                 b = json.loads(self.rfile.read(n) or b"{}")
-            if post and path in ("/api/bmc", "/agent/bmc"):
-                if path == "/agent/bmc" and not isinstance(
-                    self.connection, ssl.SSLSocket
-                ):
-                    return self.send({"error": "请使用 HTTPS 8088"}, 403)
-                with db() as c:
-                    c.execute("BEGIN IMMEDIATE")
-                    response = bmc.manage(
-                        c, CONF, b, path == "/agent/bmc", self.client_address[0]
-                    )
-                if path == "/agent/bmc" and "password" in response:
-                    status = bmc.session(self, b, response)
-                    if status in (400, 401, 403, 429):
-                        write(
-                            "UPDATE bmc_grants SET blocked=1 WHERE device=? AND pin=?",
-                            (b["device"], b["pin"]),
-                        )
-                    return
-                return self.send(response)
+            if path in ("/agent/bmc", "/api/bmc"):
+                return self.send({"error":"Redfish 已暂停"}, 403)
             if path == "/api/hardware" and post:
                 ids = b.get("ids")
                 if (
@@ -505,7 +480,7 @@ class Handler(BaseHTTPRequestHandler):
                         if op == "scan":
                             if row["status"] != "在线" or json.loads(
                                 r["inventory"]
-                            ).get("agent_version") not in ("0.9", "0.10.0", "0.10.1", "0.11.2"):
+                            ).get("agent_version") not in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0"):
                                 raise ValueError(
                                     row["ip"] + " 需要在线的 v0.9 或更新 Agent"
                                 )
@@ -555,6 +530,9 @@ class Handler(BaseHTTPRequestHandler):
                         "jobs",
                     )
                 }
+                if q.get("compact") == ["1"]:
+                    for job in snapshot["jobs"]:
+                        job.pop("steps", None)
                 scan_states = {
                     x["device"]: x["state"]
                     for x in query("SELECT device,state FROM scans")
@@ -912,7 +890,20 @@ class Handler(BaseHTTPRequestHandler):
                 jobs = []
                 with db() as c:
                     c.execute("BEGIN IMMEDIATE")
-                    if b.get("script"):
+                    if b.get("stream"):
+                        opts = b["stream"]
+                        params = [int(opts[k]) for k in ("threads","size","loops")]
+                        if not (0 <= params[0] <= 9999 and 16 <= params[1] <= 4096 and 3 <= params[2] <= 100):
+                            raise ValueError("STREAM 参数无效")
+                        name = "STREAM 内存带宽"
+                        source = (BASE/"agent/stream.c").read_text()
+                        shell = (BASE/"agent/stream.sh").read_text().replace("# EMBED_SOURCE",
+                            """src="$tmp/stream.c"
+cat >"$src" <<'PXE_STREAM_C'
+""" + source + "\nPXE_STREAM_C")
+                        args = [str(x) if x else '"$(nproc)"' for x in params]
+                        steps = [dict(name=name, timeout=900, body="set -- "+" ".join(args)+"\n"+shell)]
+                    elif b.get("script"):
                         row = c.execute(
                             "SELECT * FROM scripts WHERE id=?", (int(b["script"]),)
                         ).fetchone()
@@ -1078,7 +1069,7 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT ticket FROM scans WHERE device=?", (d,)
                     ).fetchone()
                     ticket = oldscan[0] if oldscan else ""
-                    if inv.get("agent_version") in ("0.9", "0.10.0", "0.10.1", "0.11.2"):
+                    if inv.get("agent_version") in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0"):
                         if ticket == b.get("scan_ack"):
                             ticket = ""
                         state = b.get("scan_state")
@@ -1091,7 +1082,7 @@ class Handler(BaseHTTPRequestHandler):
                     elif oldscan:
                         c.execute("DELETE FROM scans WHERE device=?", (d,))
                         ticket = ""
-                    policy = bmc.settings(c)
+                    policy = dict(bmc.settings(c), enabled=0)
                 return self.send(
                     {"device": d, "job": job, "scan_ticket": ticket, "rf": policy}
                 )

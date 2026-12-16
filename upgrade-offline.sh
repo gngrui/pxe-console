@@ -15,7 +15,7 @@ with sqlite3.connect(sys.argv[1]) as c:
         if c.execute("SELECT 1 FROM "+table+" WHERE status IN ('building','queued','running','canceling')").fetchone():
             sys.exit("Wait for queued/running jobs and builds to finish")
 PY
-backup=$(mktemp -d /root/pxe-console-0113-XXXXXXXX)
+backup=$(mktemp -d /root/pxe-console-0120-XXXXXXXX)
 echo "Backup: $backup"
 cp -a "$dst" "$backup/program"
 systemctl stop pxe-console
@@ -32,11 +32,13 @@ import sys,sqlite3
 with sqlite3.connect(sys.argv[1]) as src, sqlite3.connect(sys.argv[2]) as dest:
     src.backup(dest)
 PY
-install -m644 server.py kernel.py "$dst/"
+install -m644 server.py kernel.py catalog.py base-packages.txt "$dst/"
+install -m755 build-image.sh "$dst/"
+install -m644 agent/{agent.py,pxe-agent.service,stream.c,stream.sh} "$dst/agent/"
 install -m644 agent/{redfish,suma_task}.py "$dst/agent/"
 install -m644 static/{index.html,app.js,hardware.js,console.js,extensions.js,style.css} "$dst/static/"
 systemctl start pxe-console
 sleep 3
 systemctl is-active --quiet pxe-console
 trap - ERR
-echo '0.11.3 installed. Refresh browser. No client tasks dispatched.'
+echo '0.12.0 installed. Refresh browser. No client tasks dispatched.'

@@ -1,43 +1,33 @@
-# PXE Fleet 管理控制台 0.11.3
+# PXE Fleet 0.12.0
 
-## v0.11.3 · 曙光本机 Redfish 采集
+仅限隔离实验网络。能访问控制台的设备可直接管理镜像、发起 SSH 和下发 root 任务。请勿将 8088 暴露到办公网或公共网络。旧管理令牌仍兼容命令行 API，Agent 认证独立保留。
 
-适配 R6240H0、R6240A0、R6440H0，依据《BMC Redfish 接口说明文档 V1.3》。保留原有管理机和 Agent 通信方式，BMC 请求从 Client 的内部网络接口发出。无需外接 BMC 网线，但固件必须已向操作系统提供可用的内部网络接口。KCS 不能直接承载本版的 HTTPS 请求。文档没有给出用 IPMI KCS 打开该网卡的指令。
+## 从 0.11.x 升级
 
-### 先检测，可跳过管理机升级
+等待任务队列清空。使用 geng 上传 ZIP，再以普通用户解压并通过绝对路径运行。脚本会备份程序和数据库，重启服务将断开网页终端。
 
-将包内 Suma-Redfish-check.sh 全文粘贴到原控制台脚本库，超时设为 60 秒，单独下发到目标 Client。也可在 Client 上以 root 运行 bash Suma-Redfish-check.sh。查看执行记录正文。代码只检查 DMI、USB、路由和本机 HTTPS 根资源，不填写凭据，不修改网络。任务成功只代表检测结束。
+```powershell
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.12.0.zip" geng@192.168.254.10:/home/geng/
+```
 
-- suma_no_usb 表示缺少可用的 USB 主机接口。检查 BIOS → Advanced → Redfish Host Interface Settings，记录 Redfish Select Switch、实际 IP、掩码及端口（如有），并请厂商确认 BMC 是否在 Linux 运行阶段开放内部 USB 网卡。
-- suma_no_link 表示现有 USB 路由不能确认服务地址。第 73 页 169.254.0.17:443 是示例。优先使用 Type 42 的实际 USB 描述，仅在没有描述时对已有独立 USB 直连链路使用示例地址。经业务网关的请求会被跳过。不要手工把地址加到 PXE 业务口。
-- 看到本机接口、HTTP 200/401/403 和证书指纹后再安装。根资源应答不能保证 BIOS 一定可读。证书请通过可信渠道核对。
+```bash
+unzip -o /home/geng/PXE-Fleet-v0.12.0.zip -d /home/geng/PXE-Fleet-v0.12.0
+sudo bash /home/geng/PXE-Fleet-v0.12.0/pxe-console/upgrade-offline.sh
+```
 
-### 已有 v0.11.x 的离线升级
+按 Ctrl+F5 直接进入管理端。旧 Agent 下次签到会收到关闭 Redfish 的策略，已启动的旧扫描可能仍会完成。已有 BMC 配置保留，旧脚本不自动下发。新版镜像不启动内部管理网卡服务。IPMI 保留 mc info、fru print、lan print 和 sensor list。
 
-等待构建和任务全部结束，在管理机解压后的 pxe-console 目录执行 sudo bash upgrade-offline.sh。只使用已有依赖，自动备份程序和数据库到 /root，重启控制台会断开网页 SSH。保留镜像、DHCP、证书、厂商包和现有配置。该脚本针对标准安装路径。已有自定义代码请先另存。
+## Client 与本地 BIOS
 
-1. 用 HTTPS 打开控制台，核对管理机证书后使用原管理员令牌登录，强制刷新。脚本库自动加入只读检测和临时安装两个任务。不会自动下发。
-2. 仅在检测通过后，选择目标设备，单独运行「曙光 Redfish v1.3 · 临时安装采集模块（重启 Agent）」。需要带 redfish.broker 的在线 Agent（例如 0.10.1、0.11.2）。脚本复查连接，替换当前 Live 环境中的 /usr/local/sbin/redfish.py，20 秒后重启 pxe-agent。等待重新签到，期间不要下发其他任务。原文件备份在 /run/pxe-redfish-pre-0113.py。普通无持久化 Live 重启即还原，需再次下发。手动还原可执行 sudo cp /run/pxe-redfish-pre-0113.py /usr/local/sbin/redfish.py && sudo systemctl restart pxe-agent。
-3. 在「设备管理 → Redfish 设置」启用采集。在「硬件详情 → Redfish → 凭据与授权」保存单机只读账号，核对指纹后信任设备，重新扫描并刷新详情。沿用原管理端加密凭据库，脚本中没有密码。Agent 版本号保留原镜像值，在 Redfish 诊断中查看 Suma V1.3。
-4. 「BIOS / BMC」和硬件导出分别列出当前值、SD 设置资源、可能未生效的设置。缺少某组时查 Redfish 诊断中的 HTTP 状态。401 检查认证，403 检查权限，404 检查固件是否提供该资源，0 表示请求或解析失败。不会用 SD 或 Settings 冒充当前值。
+完整构建新镜像并重新 PXE 启动以更新 Agent。旧基础镜像增量构建只替换内核。服务启动不再依赖 network-online.target 或 SSH 就绪，登记成功后才启动完整采集，网络未通每秒重试。实际时延还取决于 DHCP、TLS 和启动顺序。
 
-### 文档对应关系
+默认加入 efibootmgr。仅在 UEFI 系统能访问 EFI 变量时可读取启动项。保留 Linux firmware-attributes。可选的厂商 AMI SCELNX_64 工具由管理员确认授权和机型兼容性后放到 /etc/pxe-console/SCELNX_64，再完整构建 amd64 镜像。每次完整扫描只执行 /o /s 导出。若主板要求专用驱动，需另行适配。工具不随包提供。输出按 Setup Question、带星号选项及 Value 解析，敏感名称会过滤，原始文件自动清理。共享硬件导出前仍需复核。
 
-| 章节 | 请求 | 用途 |
-|---|---|---|
-| 3.1.1 | POST /redfish/v1/SessionService/Sessions | 获取临时会话并在结束时注销 |
-| 3.3.16 | GET /redfish/v1/Systems/1/Bios | 当前 Attributes |
-| 3.3.17 | GET /redfish/v1/Systems/1/Bios/SD | SD 设置资源 |
-| 3.3.18 | GET /redfish/v1/Systems/1/Bios/Settings | 修改的设置 |
-| 3.5.56 | GET /redfish/v1/Managers/1/HostInterfaces | 主机接口类型和启用状态，须先能访问 Redfish |
+## STREAM 5.10 内存带宽
 
-以下是历史版本说明。使用上面的在线模块更新流程无需重新构建镜像。
+设备管理选中在线设备 → STREAM 内存带宽。打开实时输出，结果保留在执行记录。工具基于 John D. McCalpin 的 STREAM，原版源码及许可保留在 agent/stream.c（来源 https://github.com/jeffhammond/STREAM ）。仅作内部测试，未经官方发布规则核验。工具组通过 Debian APT 安装 gcc、libc6-dev、libgomp1。可在软件包管理启用默认安装，旧预设需检查这三项。仅控制台离线升级不需要外网，完整构建需要可用 APT 源或缓存。
 
-## v0.11.2 带外 BIOS 采集
-
-「硬件详情 → BIOS / BMC」显示 BMC 当前属性、BMC 设置区及 Linux 本地值，三者独立导出。设置区可能包含未生效的配置或与当前值相同的配置。旧版 Agent 已采集的 Redfish BIOS 数据可直接显示。要启用新的路径回退，需完整构建包含新版 Agent 的镜像，重新 PXE 启动，完成设备信任后重新扫描。
-
-Agent 经本机 USB 管理接口访问 BMC，无需给 PXE VM 新增网卡。优先读取首个返回可用 BIOS 属性的系统，支持内嵌数据、BMC 提供的链接及实际系统路径下的 Bios 资源。仅在 BMC 显式提供 SettingsObject 时读取设置区。每个资源最多处理前 4096 项，排除敏感名称和非标量值。未获取数据时检查 Redfish 诊断和 HTTP 状态。脱敏诊断不包含参数值。
+新完整镜像也可运行 stream 0 256 10，三个参数分别是线程数（0 为全部）、单个数组 MiB、轮数。下发任务自带 C 源码，已有 GCC/OpenMP 环境的旧镜像可直接测试。每次测试本机临时编译，结束删除。执行前检查三个数组总量小于可用内存一半。请按末级缓存总量、NUMA、物理核与 SMT 配置选择参数，避免并行负载。对比结果请记录线程、编译器、数组容量和绑定策略。
 
 ## 内核管理 → 暂存区
 
@@ -53,47 +43,6 @@ Agent 经本机 USB 管理接口访问 BMC，无需给 PXE VM 新增网卡。优
 - 「更多操作」可标记比较起点、切换选中行与起点比较，也可以管理标签、重命名分支、删除已合并的分支、合并、拣选或反向提交。合并冲突自动中止。合并提交的详情按第一父提交比较。
 - 管理端共用一个工作区。未暂存的浏览器编辑仅保存在当前页面，切换前请处理。仅提供本地 Git 常用操作。远程同步、变基、冲突手动解决等请在没有后台任务且服务已停止时通过服务器 Git CLI 操作。保留 baseline 标签及历史构建依赖的提交。
 
-
-## 从 v0.10.x 或 v0.11.0 / v0.11.1 升级
-
-先提交编辑内容，等待构建及远程任务结束。服务重启会断开现有网页 SSH 会话。Windows PowerShell 执行
-
-```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.11.3.zip" geng@192.168.254.10:/home/geng/
-ssh geng@192.168.254.10
-```
-
-PXE 虚拟机执行
-
-```bash
-unzip -o /home/geng/PXE-Fleet-v0.11.3.zip -d /home/geng/PXE-Fleet-v0.11.3 &&
-sudo bash /home/geng/PXE-Fleet-v0.11.3/pxe-console/upgrade.sh &&
-sudo systemctl is-active pxe-console
-```
-
-升级后 Ctrl+F5。升级会备份程序及数据库，手工改动请先另存。Git bundle 不包含厂商 DEB。
-
-## v0.11.2 使用与实机验收
-
-**旧镜像兼容性**　v0.10.0 Agent 固定使用 8443。升级后此端口关闭，旧版 v0.10.0 镜像无法上报。请先结束任务，并准备一次完整构建。v0.9.x 原 HTTP 上报仍可用。升级保留原有证书、密钥和凭据库，原 bmc.token 不再使用。不要删除 /etc/pxe-console 中的 vault.key、fleet.key、fleet.crt。
-
-### 访问与构建
-
-1. 用 http://192.168.254.10:8088/ 打开控制台并按 Ctrl+F5。用原管理员令牌登录。无需手动导入证书。端口 8088 同时接受浏览器 HTTP/WS、iPXE HTTP 和新版 Agent HTTPS。镜像中的管理端公钥证书由构建脚本复制。需确保服务器 IP 和证书匹配、时钟准确。更换管理端证书或 IP 后需重新构建。
-2. 在镜像管理新建 v0.11.2-base，完整构建、冻结基础镜像，选 Debian 默认内核与对应架构的工具。旧基础镜像派生会保留旧版 Agent。成功后指定测试机使用新镜像，重新 PXE 启动。
-3. 管理端自动持有 BMC 凭据并在验证已登记的证书指纹后通过 Agent 转发的加密连接登录。Agent 只获得临时会话，直接从本机内部网卡执行 Redfish 读取。首次信任前应核对设备身份。仅在隔离实验网使用专用只读账号。浏览器 HTTP 和 WS 中的管理令牌、输入的密码、终端内容均为明文。信任登记和加密无法替代对 PXE 启动链及客户端的保护。
-
-### Redfish
-
-1. 在「设备管理 → Redfish 设置」保存全局默认只读账号。单台例外可在设备「硬件详情 → Redfish → 凭据与授权」保存单机凭据，优先于默认。删除单机凭据后恢复默认。
-2. 首次扫描完成后选中已发现 BMC 的在线设备，进入「Redfish 设置 → 信任选中设备」。每次最多 100 台，全部满足条件才会写入。也可在单机界面信任或撤销。首次信任不要求本机操作或配对码。重启后默认自动恢复，IP、整机 SN 或 BMC 证书改变时重新核对授权。信任期限按新登记时设置，0 表示长期，若设置时限则到期后重新信任。关闭自动授权则新启动实例须重新确认。撤销不打断已开始的扫描。
-3. 策略默认开启，完整扫描默认 300 秒，可选 60–86400 秒，间隔从上一次扫描结束起算，影响新版 Agent 的整个硬件扫描。心跳仍为 3 秒。关闭 Redfish 后其余硬件采集仍继续。认证返回 400、401、403 或 429 时自动暂停，修正凭据后再扫描。
-4. 在「硬件详情 → Redfish」查看结果、导出脱敏诊断。仅需分享 redfish-diagnostic.json 和机型、BMC 版本，发送前检查。原始 ZIP、完整 JSON 可能含序列号、IP、日志和 BIOS 参数。
-5. 内部管理口支持能唯一匹配的 USB Host Interface、SMBIOS Type 42、静态 IPv4 或 DHCP。没有标准描述、VLAN、IPv6 和仅 PCI 接口的机型需实测适配。失败时仍保留原 IPMI、StorCLI 和 SMART 采集。可检查 sudo dmidecode -t 42、ip route、systemctl status bmc-network pxe-agent。Redfish 使用标准会话接口，单次最多 180 个资源，单响应 1 MiB，约 65 秒请求预算。
-
-### 本次修复
-
-登录点击仅由对应处理器处理，镜像操作会先检查操作类型与加载状态。统一差异视图改用代码区域内的独立滚动条，左右视图继续同步滚动。回归覆盖 HTTP 登录、同端口 HTTPS、模拟 BMC、信任和暂停、长差异滚动及 Web SSH。尚未在具体物理服务器上验收。
 
 ## v0.9 硬件采集与验收
 
@@ -209,7 +158,7 @@ dpkg-query -W -f='${Package} ${Version} ${source:Package} ${source:Version}\n' "
 sudo ./install.sh 192.168.254.10
 ```
 
-浏览器打开 http://192.168.254.10:8088/，输入安装时生成的访问令牌（也可 sudo cat /etc/pxe-console/admin.token）。请务必从实验网访问。安装依赖时需要 Debian 软件源可用；管理端端口为 8088。
+浏览器打开 http://192.168.254.10:8088/，直接进入管理界面。请务必从实验网访问。安装依赖时需要 Debian 软件源可用；管理端端口为 8088。
 
 1. 镜像管理 → 构建版本 → amd64 → 例如 lab-001。等待 ready（可查看日志）。
 2. 设为下发版本。arm64 有独立版本和默认路由；先在当前设备上验证 amd64。

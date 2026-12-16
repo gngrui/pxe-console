@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import ssl, hashlib, secrets, urllib.parse
+import ssl, urllib.parse
 import json, os, subprocess, socket, time, urllib.request, traceback, re, tempfile, threading
 from pathlib import Path
 
@@ -45,7 +45,7 @@ def extended():
         return p.resolve().name if p.is_symlink() else ""
 
     data = {
-        "agent_version": "0.11.2",
+        "agent_version": "0.12.0",
         "release": os.uname().release,
         "pci_devices": [],
         "modules": [],
@@ -154,6 +154,59 @@ def bounded(result):
     return result
 
 
+def setup_values(text):
+    values, name = {}, ""
+    for line in text.splitlines():
+        match = re.match(r"\s*Setup Question\s*=\s*(.*)", line, re.I)
+        if match:
+            name = match[1].strip()[:160]
+            if re.search("password|secret|key|token|credential|passphrase|pwd|chap|community|cert", name, re.I):
+                name = ""
+            continue
+        if not name:
+            continue
+        choice = re.match(r"\s*(?:Options\s*=\s*)?\*\s*(?:\[[^]]+\])?\s*([^/]+)", line)
+        scalar = re.match(r"\s*Value\s*=\s*([^/]+)", line, re.I)
+        if choice or scalar:
+            label = name
+            index = 1
+            while label in values:
+                index += 1
+                label = f"{name} ({index})"
+            values[label] = (choice or scalar)[1].strip()[:200]
+            name = ""
+            if len(values) >= 4096:
+                break
+    return values
+
+
+def local_bios():
+    info = {"mode": "UEFI" if Path("/sys/firmware/efi").exists() else "Legacy / EFI 不可见"}
+    if info["mode"] == "UEFI":
+        result = run(["efibootmgr"], 6)
+        if not result["rc"]:
+            info["boot"] = result["text"][:12000]
+    tool = Path("/usr/local/sbin/SCELNX_64")
+    if os.uname().machine != "x86_64" or not os.access(tool, os.X_OK):
+        info["status"] = "未安装适配的 SCELNX"
+        return info
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "setup.txt"
+            proc = subprocess.run([str(tool), "/o", "/s", str(file)], cwd=folder,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
+            if proc.returncode or not file.is_file() or file.stat().st_size > 32*1024**2:
+                info["status"] = f"SCELNX 导出失败或文件异常 (rc={proc.returncode})"
+                return info
+            data = file.read_bytes()
+            encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+            info["values"] = setup_values(data.decode(encoding, errors="replace"))
+            info["status"] = f"SCELNX 已解析 {len(info['values'])} 项"
+    except (OSError, subprocess.TimeoutExpired, UnicodeError) as err:
+        info["status"] = "SCELNX " + type(err).__name__
+    return info
+
+
 def collect():
     dmi = "/sys/class/dmi/id/"
     net = []
@@ -241,6 +294,7 @@ def collect():
         "vendor": read(dmi + "sys_vendor"),
         "bios_version": read(dmi + "bios_version"),
         "bios_params": bios,
+        "local_bios": local_bios(),
         "boot_id": read("/proc/sys/kernel/random/boot_id"),
         "ssh_host_key": read("/etc/ssh/ssh_host_ed25519_key.pub"),
         "cpu": run(["lscpu"]),
@@ -273,7 +327,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def main():
-    import redfish
+
 
     global TRANSPORT
     context = ssl.create_default_context(cafile="/etc/pxe-fleet.crt")
@@ -285,11 +339,9 @@ def main():
     CFG.update(json.loads(Path("/etc/pxe-agent.json").read_text()))
     dmi = "/sys/class/dmi/id/"
     CFG["url"] = "https://" + urllib.parse.urlsplit(CFG["url"]).hostname + ":8088"
-    secret = secrets.token_hex(32)
-    proof = hashlib.sha256(secret.encode()).hexdigest()
     inventory = {
-        "proof": proof,
-        "agent_version": "0.11.2",
+        "ssh_host_key": read("/etc/ssh/ssh_host_ed25519_key.pub"),
+        "agent_version": "0.12.0",
         "serial": read(dmi + "product_serial"),
         "uuid": read(dmi + "product_uuid"),
         "boot_id": read("/proc/sys/kernel/random/boot_id"),
@@ -306,26 +358,8 @@ def main():
     requested = ""
     scan_state = "running"
 
-    policy = {"enabled": 1, "interval": 300}
-    initial = threading.Event()
+    policy = {"enabled": 0, "interval": 300}
 
-    def credentials(info, path):
-        if not device:
-            return {}
-        return redfish.broker(
-            CFG["url"],
-            context,
-            CFG["token"],
-            dict(
-                device=device,
-                pin=info["pin"],
-                secret=secret,
-                path=path,
-                host=info["service"],
-                port=info["port"],
-            ),
-            info,
-        )
 
     def scan():
         nonlocal inventory, scan_state
@@ -335,13 +369,6 @@ def main():
             start = time.monotonic()
             try:
                 result = collect()
-                initial.wait(8)
-                result.update(
-                    proof=proof,
-                    redfish=redfish.scan(credentials)
-                    if policy["enabled"]
-                    else {"state": "disabled"},
-                )
                 result = bounded(result)
                 inventory = {
                     **result,
@@ -388,7 +415,8 @@ def main():
             if rc:
                 break
 
-    threading.Thread(target=scan, daemon=True).start()
+    # Register before the first potentially slow RAID/IPMI inventory.
+    scanner = threading.Thread(target=scan, daemon=True)
     while True:
         try:
             if inventory:
@@ -400,6 +428,12 @@ def main():
                     "boot_id": snapshot["boot_id"],
                     "busy": bool(worker and worker.is_alive()),
                 }
+                if not snapshot.get("ssh_host_key"):
+                    host_key = read("/etc/ssh/ssh_host_ed25519_key.pub")
+                    if host_key and inventory is snapshot:
+                        snapshot = {**snapshot, "ssh_host_key":host_key}
+                        if inventory.get("scan_id") == snapshot.get("scan_id"):
+                            inventory = snapshot
                 if not device or snapshot is not sent:
                     payload["inventory"] = snapshot
                 reply = post("/agent/checkin", payload)
@@ -408,11 +442,10 @@ def main():
                     sent = None
                     continue
                 device = reply["device"]
+                if scanner.ident is None:
+                    scanner.start()
                 if "rf" in reply:
-                    if initial.is_set() and reply["rf"]["enabled"] != policy["enabled"]:
-                        wake.set()
-                    policy.update(reply["rf"])
-                initial.set()
+                    policy["interval"] = reply["rf"]["interval"]
                 sent = snapshot
                 ticket = reply.get("scan_ticket")
                 if ticket and requested != ticket:
@@ -427,7 +460,7 @@ def main():
             time.sleep(3)
         except Exception:
             traceback.print_exc()
-            time.sleep(3)
+            time.sleep(1 if not device else 3)
 
 
 if __name__ == "__main__":

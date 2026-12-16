@@ -5,7 +5,7 @@ function scanLabel(d, i) {
       { running: "扫描中", failed: "扫描失败", pending: "等待响应" }[
         d.scan_state
       ] ||
-      (!["0.9", "0.10.0", "0.10.1", "0.11.2"].includes(i.agent_version)
+      (!["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0"].includes(i.agent_version)
         ? "旧 Agent"
         : i.issues?.length
           ? "部分缺失"
@@ -15,7 +15,7 @@ function scanLabel(d, i) {
 const detail = safe(async (d, active) => {
   if (!d) return;
   const [row] = await hwCall([d.id]);
-  if (!token) return;
+
   row.received = performance.now();
   displayHardware(row, active);
 });
@@ -486,7 +486,14 @@ function extraGroups(i) {
     ["项目", "说明"],
     issue.length ? issue : [["扫描", "未记录到采集错误"]],
   );
-  rfGroups(i.redfish, r, add);
+  const bios = i.local_bios || {};
+  add("本地固件", ["项目","值"], [["启动环境",bios.mode || "未知"],["BIOS 版本",i.bios_version],
+    ["Setup 采集",bios.status || "旧镜像，升级 Agent 后可用"]]);
+  add("SCELNX",["BIOS 选项","导出值"],Object.entries(bios.values || {}));
+  add("UEFI 启动项",["项目","值"],(bios.boot || "").split("\n").filter(Boolean).map(line=>{
+    const [key,...rest]=line.split(/\s+/);return [key,rest.join(" ")];
+  }));
+  if(i.redfish && i.redfish.state !== "disabled") rfGroups(i.redfish, r, add);
   return out;
 }
 function reportRows(ds) {
@@ -815,157 +822,4 @@ function rfGroups(f, r, add) {
         ]),
       );
   }
-}
-function rfPanel(d, i) {
-  const f = i.redfish;
-  if (!f) return "<p>暂无上报。曙光机型可先从脚本库下发只读检测。</p>";
-  return (
-    '<div class="topo9"><b>' +
-    esc(rfState[f.state] || "未知") +
-    '</b>　<button id="rfSample">导出脱敏诊断</button> ' +
-    '<button id="rfSetup">凭据与授权</button>' +
-    "</div>"
-  );
-}
-function rfBind(d, i) {
-  const f = i.redfish;
-  if (!f) return;
-  $("rfSample").onclick = () => {
-    const sample = {
-      version: i.agent_version,
-      outcome: rfState[f.state] || "未知",
-      usb: f.usb?.filter((x) => /^[a-f0-9]{4}:[a-f0-9]{4}$/.test(x)),
-      type42: Number(f.type42),
-      mode: Number(f.mode),
-      http: Number(f.http),
-      schema: {},
-      oem: Object.fromEntries(
-        Object.entries(f.oem || {})
-          .filter(([k]) => /^[A-Za-z]+[.][A-Za-z_]+$/.test(k))
-          .map(([k, v]) => [
-            k,
-            arr(v).filter((name) => /^[A-Za-z_]{2,60}$/.test(name)),
-          ]),
-      ),
-      errorType: /^[A-Za-z]+$/.test(f.error || "") ? f.error : null,
-      resources: [
-        ...new Set(arr(f.types).filter((x) => /^[A-Za-z]+$/.test(x))),
-      ],
-      issues: f.errors?.map(([k, v]) => [
-        /^[A-Za-z]+$/.test(k) ? k : "other",
-        Number(v),
-      ]),
-    };
-    for (const item of arr(f.items)) {
-      const group = item.group;
-      if (/^[A-Za-z]+$/.test(group) && !Object.hasOwn(Object.prototype, group))
-        sample.schema[group] = [
-          ...new Set([
-            ...(sample.schema[group] || []),
-            ...Object.keys(item).filter((k) => /^[A-Za-z]+$/.test(k)),
-          ]),
-        ];
-    }
-    sample.biosChecks = arr(f.bios_checks).map(([kind,status]) =>
-      [["Settings","SD","HostInterfaces"].includes(kind) ? kind : "Bios", Number(status)]);
-    sample.sdCount = Object.keys(f.bios_sd || {}).length;
-    sample.settingsCount = Object.keys(f.bios_settings || {}).length;
-    sample.biosCount = Object.keys(f.bios || {}).length;
-    downloadFile(
-      "redfish-diagnostic.json",
-      JSON.stringify(sample, null, 2),
-      "application/json",
-    );
-  };
-  if ($("rfSetup")) $("rfSetup").onclick = safe(() => rfSettings(d, f));
-}
-document.addEventListener(
-  "click",
-  safe(async (e) => {
-    if (e.target.closest("#rfGlobal")) await rfSettings();
-  }),
-);
-async function rfSettings(d, f) {
-  const device = d?.id || "";
-  const config = await api("bmc", { device, op: "status" });
-  const ids = [...selected];
-  modal(`<h2>Redfish · ${d ? esc(d.ip) : "全局设置"}</h2>
- <div class="rfForm">
- ${
-   !d
-     ? `<div><label><input id="rfEnabled" type="checkbox" ${config.enabled ? "checked" : ""}> 启用 Redfish 采集</label>
- <label><input id="rfAuto" type="checkbox" ${config.auto ? "checked" : ""}> 已信任设备重启后自动授权</label></div>
- <div><label>硬件扫描周期（秒）<input type="number" min="60" max="86400" id="rfInterval" value="${config.interval}"></label>
- <label>新授权有效期（小时，0 为长期）<input type="number" min="0" max="8760" id="rfHours" value="${config.hours}"></label></div>
- <div><button data-rf="policy">保存策略</button><button data-rf="batch" ${ids.length ? "" : "disabled"}>信任选中设备（${ids.length}）</button></div>`
-     : ""
- }
- <strong>${d ? "单机凭据（优先于全局）" : "默认只读凭据"}</strong>
- <div><label>用户名<input id="rfUser" autocomplete="off"></label><label>密码<input type="password" autocomplete="new-password" id="rfPass"></label></div>
- <div><button data-rf="save">保存凭据</button><button data-rf="delete">删除凭据</button></div>
- ${d ? `<div><button data-rf="approve" ${f.pin ? "" : "disabled"}>信任此设备</button><button data-rf="revoke">撤销信任</button><button id="rfBack">返回详情</button></div>` : ""}
- <strong id="rfStatus" role="status"></strong>
- <small>仅限隔离实验网。HTTP 网页提交的密码与管理令牌为明文。请使用专用只读账号。首次信任后，BMC 证书改变需重新确认。</small></div>`);
-  function status(x) {
-    $("rfStatus").textContent =
-      "全局 " +
-      (x.default ? "已设置" : "未设置") +
-      (d
-        ? " · 单机 " +
-          (x.local ? "已设置" : "未设置") +
-          " · " +
-          (x.blocked ? "认证暂停" : x.authorized ? "已信任" : "未授权")
-        : "");
-  }
-  status(config);
-  if (d) $("rfBack").onclick = () => detail(d, "rf");
-  document.querySelectorAll("[data-rf]").forEach(
-    (btn) =>
-      (btn.onclick = safe(async () => {
-        const op = btn.dataset.rf;
-        if (op === "batch") {
-          const list = await hwCall(ids);
-          const items = list.map((row) => ({
-            device: row.id,
-            pin: obj(row.inventory).redfish?.pin,
-          }));
-          if (items.some((x) => !x.pin))
-            throw Error("选中项中存在未发现 BMC 的设备，请仅选择已发现的设备");
-          if (
-            !confirm(
-              "仅信任已核对的实验设备。确认登记以下设备？\\n" +
-                list.map((x) => x.ip + " · " + x.serial).join("\\n"),
-            )
-          )
-            return;
-          const result = await api("bmc", { op, ids: items });
-          $("rfStatus").textContent =
-            "已信任 " + result.count + " 台，正在请求重新扫描";
-          await requestScan(ids);
-          return;
-        }
-        if (op === "delete" && !confirm("确认删除该凭据？")) return;
-        const result = await api("bmc", {
-          op,
-          device,
-          pin: f?.pin,
-          scope: d ? "local" : "default",
-          ...(op === "policy"
-            ? {
-                auto: $("rfAuto").checked,
-                enabled: $("rfEnabled").checked,
-                interval: $("rfInterval").value,
-                hours: $("rfHours").value,
-              }
-            : {}),
-          ...(op === "save"
-            ? { user: $("rfUser").value, password: $("rfPass").value }
-            : {}),
-        });
-        $("rfPass").value = "";
-        status(result);
-        $("rfStatus").textContent += " · 已更新";
-        if (op === "approve") await requestScan([device]);
-      })),
-  );
 }

@@ -61,8 +61,6 @@ def test(d):
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(URL)
-        page.fill('#key','local-test')
-        page.press('#key','Enter')
         page.click('[data-detail]')
         page.click('#closeModal')
         page.click('tbody tr',button='right')
@@ -174,7 +172,7 @@ def test(d):
             assert '离线' in page.inner_text('[data-health]')
             page.click('[data-offline]')
             page.wait_for_selector('[data-detail]',state='detached')
-            page.click('#logout')
+            page.reload()
             assert page.locator('#tabs>div').count()==0
             assert not errors, errors
         except Exception:
@@ -266,7 +264,7 @@ exec /usr/bin/ssh -p 24228 -o HostKeyAlias=127.0.0.1 "${{@:1:$#-1}}" root@127.0.
         app = subprocess.Popen([sys.executable,'server.py'],env=env)
         try:
             test(d)
-            print('PASS: OpenSSH, WS origin and replay, Chromium multi-tab, resize, reconnect, logout')
+            print('PASS: OpenSSH, WS origin and replay, Chromium multi-tab, resize, reconnect, reload')
         finally:
             for proc in (app,sshd):
                 proc.terminate()

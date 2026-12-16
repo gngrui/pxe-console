@@ -72,29 +72,10 @@ function bindRows() {
     };
   });
 }
-function logout() {
-  if (
-    workspaces.kernel?.dirty?.() &&
-    !confirm("退出会丢失所有未提交编辑，继续？")
-  )
-    return;
-  clearExtensions();
-  for (const s of sessions) closeSession(s);
-  sessionStorage.removeItem("pxe-token");
-  token = "";
-  state = {};
-  selected.clear();
-  current = null;
-  search = "";
-  $("counts").textContent = "";
-  $("connection").textContent = "未连接";
-  $("content").replaceChildren();
-  login();
-}
 const menus = {
   file: [
     ["刷新", "refresh"],
-    ["退出登录", "logout"],
+
   ],
   device: [
     ["硬件详情", "detail"],
@@ -127,13 +108,13 @@ function showMenu(key, x, y) {
 }
 function run(action) {
   popup.hidden = true;
-  if (!state.devices) return login();
+  if (!state.devices) return refresh();
   if (action in titles) return gotoPage(action);
-  if (action === "logout") return logout();
+
   if (action === "refresh") return refresh();
   if (action === "about")
     return modal(
-      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.11.3 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
+      "<h2>关于 PXE Fleet</h2><p>PXE Fleet 0.12.0 · Debian Live 管理控制台</p><p>单击设备行选中，双击查看硬件，右键打开设备菜单。终端支持 Ctrl + Shift + C 复制、Ctrl + Shift + V 粘贴。</p>",
     );
   if (action === "dock") return toggleDock();
   if (["build", "import"].includes(action)) {
@@ -178,7 +159,7 @@ document
   .forEach((b) => (b.onclick = () => gotoPage(b.dataset.page)));
 $("closeModal").onclick = () => $("modal").close();
 $("refresh").onclick = refresh;
-$("logout").onclick = logout;
+
 $("modal").oncancel = (e) => {
   if ($("key")) e.preventDefault();
 };
@@ -396,10 +377,15 @@ function paintPresence() {
 }
 let checking = false;
 async function checkPresence() {
-  if (!state.devices || !token || checking) return;
+  if (!state.devices || checking) return;
   checking = true;
   try {
     const rows = await api("presence");
+    if (page === "devices" && !$("modal").open &&
+        Object.keys(rows).some(id => !state.devices.some(d=>d.id===id))) {
+      await refresh();
+      return;
+    }
     const stamp = $("scanStamp");
     if (stamp && $("modal").open && rows[stamp.dataset.id]) {
       const d = rows[stamp.dataset.id];
@@ -429,7 +415,7 @@ async function checkPresence() {
   }
 }
 setInterval(paintPresence, 1000);
-setInterval(checkPresence, 2000);
+setInterval(checkPresence, 1000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     paintPresence();
@@ -509,10 +495,9 @@ function watchJob(j, existing) {
   }
   poll();
 }
-if (token) refresh();
-else login();
+refresh();
 setInterval(() => {
-  if (token && !$("modal").open) refresh();
+  if (!$("modal").open) refresh();
 }, 3000);
 
 for (const group of document.querySelectorAll("nav details")) {

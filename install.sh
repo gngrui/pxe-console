@@ -65,5 +65,5 @@ systemctl daemon-reload
 systemctl enable --now pxe-console.service
 systemctl restart pxe-console.service
 echo "Console: http://$IP:8088/"
-echo "Admin token: $(cat /etc/pxe-console/admin.token)"
+echo "Web console: passwordless lab access. Isolate port 8088."
 echo "Existing boot.ipxe unchanged. After activating an image, back up boot.ipxe and copy boot-managed.ipxe over it."
