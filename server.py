@@ -68,6 +68,18 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS previews(job INTEGER PRIMARY KEY,key TEXT,idx INTEGER,output TEXT);
     CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,device TEXT,name TEXT,steps TEXT,status TEXT,results TEXT,created REAL,updated REAL);
     """)
+    # Seed editable tasks once. They run on the selected client only after dispatch.
+    if not DEMO and (BASE/"agent/suma_task.py").is_file():
+        import base64
+        source = base64.b64encode((BASE/"agent/redfish.py").read_bytes()).decode()
+        task = (BASE/"agent/suma_task.py").read_text()
+        for install, label in enumerate(("只读检测", "临时安装采集模块（重启 Agent）")):
+            name = "曙光 Redfish v1.3 · " + label
+            body = ("python3 - <<'PY_SUMA'\nimport base64\ninstall = " + str(bool(install))
+                    + "\nsource = base64.b64decode('" + source + "')\n"
+                    + "__name__ = 'pxe_task'\nexec(compile(source,'redfish.py','exec'),globals())\n" + task + "\nPY_SUMA\n")
+            c.execute("INSERT INTO scripts(name,body,timeout) SELECT ?,?,60 WHERE NOT EXISTS "
+                      "(SELECT 1 FROM scripts WHERE name=?)", (name,body,name))
     compiler.init(c)
     c.execute(
         "CREATE TABLE IF NOT EXISTS bindings(token TEXT PRIMARY KEY,owner TEXT,arch TEXT,version TEXT)"

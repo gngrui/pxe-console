@@ -1101,13 +1101,13 @@ function displayHardware(d, active = "overview") {
               .map(section)
               .join("");
     if (t === "firmware") {
-      const display = ["Redfish BIOS", "Redfish BIOS 设置区", ...names.firmware];
+      const display = ["Redfish BIOS", "Redfish BIOS SD", "Redfish BIOS 设置区", ...names.firmware];
       html = '<div class="topo9"><b>' + esc(biosStatus(i.redfish)) +
         '</b>　<button id="openBiosRf">Redfish 诊断与授权</button></div>' +
         display.map(name => {
           const g = groups.find(x => x.name === name);
           if (!g || (!g.rows.length && name.includes("BIOS"))) return "";
-          const label = {"BIOS 参数":"BIOS 参数 · Linux 本地", "Redfish BIOS":"BIOS 参数 · BMC 当前值",
+          const label = {"Redfish BIOS SD":"曙光 BIOS · SD 设置资源","BIOS 参数":"BIOS 参数 · Linux 本地", "Redfish BIOS":"BIOS 参数 · BMC 当前值",
                          "Redfish BIOS 设置区":"BMC 设置区 · 可能尚未生效"}[name];
           return section({...g, name:label || name});
         }).join("");

@@ -685,6 +685,8 @@ function report(ds) {
 }
 const rfState = {
   disabled: "已关闭 Redfish 采集",
+  suma_no_usb: "曙光 · 未发现 USB 网卡或标准 Redfish 网络描述。请核对 BIOS 主机接口，未向业务网发送请求",
+  suma_no_link: "曙光 · USB 网卡没有到示例地址的独立链路，请核对实际接口地址",
   no_descriptor: "未发现 Type 42 USB Redfish 描述",
   no_usb: "未匹配到 USB 网卡",
   ambiguous: "多个候选，未配置",
@@ -721,12 +723,17 @@ function rfGroups(f, r, add) {
     [
       ["状态", rfState[f.state] || "未知"],
       ["BIOS 采集", biosStatus(f)],
-      ["BIOS 来源", {inline:"内嵌属性", standard:"标准路径", link:"BMC 链接"}[f.bios_source]],
+      ["BIOS 来源", {suma:"曙光 V1.3 · Systems/1/Bios", inline:"内嵌属性", standard:"标准路径", link:"BMC 链接"}[f.bios_source]],
       ["BIOS 请求", f.bios_checks?.map(x=>x.join(" ")).join(", ")],
+      ["机型适配", f.adapter],
+      ["手册示例地址", f.candidate],
+      ["示例地址路由", f.candidate && ((f.candidate_dev || "无路由") + (f.via_gateway ? " · 经网关，已跳过" : ""))],
+      ["HostInterface 类型",f.host_type],
+      ["HostInterface 启用",typeof f.host_enabled === "boolean" ? (f.host_enabled ? "是":"否") : ""],
       ["USB 描述数", f.type42],
       ["USB 网卡 VID:PID", f.usb?.join(", ")],
       ["接口", f.name],
-      ["地址配置", { 1: "静态", 2: "DHCP" }[f.mode]],
+      ["地址配置", { 1: "静态", 2: "DHCP", 3: "已有 USB 本地链路" }[f.mode]],
       ["服务地址", f.service && f.service + ":" + f.port],
       ["BMC SHA-256", f.pin],
       ["HTTP", f.http],
@@ -735,6 +742,8 @@ function rfGroups(f, r, add) {
     ],
   );
   add("Redfish BIOS", ["属性", "当前值"], Object.entries(f.bios || {}));
+  if (Object.keys(f.bios_sd || {}).length)
+    add("Redfish BIOS SD", ["属性", "SD 设置资源"], Object.entries(f.bios_sd));
   if (Object.keys(f.bios_settings || {}).length)
     add("Redfish BIOS 设置区", ["属性", "设置区值（可能尚未生效）"], Object.entries(f.bios_settings));
   const rows = arr(f.items);
@@ -809,7 +818,7 @@ function rfGroups(f, r, add) {
 }
 function rfPanel(d, i) {
   const f = i.redfish;
-  if (!f) return "<p>请使用 v0.11.2 完整构建的镜像并等待首次扫描。</p>";
+  if (!f) return "<p>暂无上报。曙光机型可先从脚本库下发只读检测。</p>";
   return (
     '<div class="topo9"><b>' +
     esc(rfState[f.state] || "未知") +
@@ -858,7 +867,8 @@ function rfBind(d, i) {
         ];
     }
     sample.biosChecks = arr(f.bios_checks).map(([kind,status]) =>
-      [kind === "Settings" ? "Settings" : "Bios", Number(status)]);
+      [["Settings","SD","HostInterfaces"].includes(kind) ? kind : "Bios", Number(status)]);
+    sample.sdCount = Object.keys(f.bios_sd || {}).length;
     sample.settingsCount = Object.keys(f.bios_settings || {}).length;
     sample.biosCount = Object.keys(f.bios || {}).length;
     downloadFile(

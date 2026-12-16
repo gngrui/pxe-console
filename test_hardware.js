@@ -11,3 +11,12 @@ assert.equal(groups.find(g=>g.name.startsWith('RAID')).rows[0][1],'9560');
 assert.equal(csvCell('=1+1'),"\\"'=1+1\\"");assert.equal(csvCell('a"b'),'"a""b"');
 `,{assert,obj:JSON.parse,date:x=>String(x)});
 console.log('PASS: formatted inventory, disk filtering, memory slots, NIC firmware, RAID JSON, CSV escaping');
+const hw=fs.readFileSync(path.join(__dirname,'static/hardware.js'),'utf8');
+vm.runInNewContext(hw.slice(hw.indexOf('const rfState ='),hw.indexOf('function rfPanel'))+`
+const groups={};
+rfGroups({state:'ok',bios:{SMT:'Enabled'},bios_sd:{SMT:'Auto'},bios_settings:{SMT:'Disabled'},items:[]},{},(name,cols,rows)=>groups[name]=rows);
+assert.equal(groups['Redfish BIOS'][0][1],'Enabled');
+assert.equal(groups['Redfish BIOS SD'][0][1],'Auto');
+assert.equal(groups['Redfish BIOS 设置区'][0][1],'Disabled');
+`,{assert,arr:x=>x||[]});
+console.log('PASS: separate Suma BIOS, SD and Settings');

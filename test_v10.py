@@ -91,6 +91,9 @@ def test(folder):
             assert self.headers["X-Auth-Token"] == "temp"
             return self.send(
                 {
+                    "SD": dict(Atributes={"SMT":"Auto"}),
+                    "Settings": dict(Attributes={"SMT":"Disabled"}),
+                    "HostInterfaces": dict(HostInterfacType="NetworkHostInterface",InterfaceEnabled=True),
                     "Systems": dict(Members=[link("Systems/ABC")]),
                     "ABC": dict(
                         Name="模拟服务器",
@@ -204,6 +207,12 @@ def test(folder):
             and scan["bios"] == {"BootMode": "UEFI"}
             and Mock.closed == 1
         ), scan
+        d.update(suma_model="R6240H0", local_only=True)
+        scan = rf.scan(fetch)
+        assert scan["bios"] == {"BootMode":"UEFI"} and scan["bios_source"] == "suma", scan
+        assert scan["bios_sd"] == {"SMT":"Auto"} and scan["bios_settings"] == {"SMT":"Disabled"}
+        assert scan["host_enabled"] and scan["host_type"] == "NetworkHostInterface"
+        assert Mock.closed == 2 and "private" not in str(scan)
         submit(scan)
         assert "test-secret" not in (folder / "db.sqlite").read_bytes().decode(
             errors="ignore"

@@ -70,6 +70,49 @@ def usb():
                 pass
 
 
+SUMA_MODELS = ("R6240H0", "R6240A0", "R6440H0")
+
+
+def suma_model():
+    try:
+        model = Path("/sys/class/dmi/id/product_name").read_text().strip().upper()
+        return next((m for m in SUMA_MODELS if m in model), "")
+    except OSError:
+        return ""
+
+
+def route(target):
+    p = subprocess.run(["ip", "-j", "-4", "route", "get", target],
+                       capture_output=True, timeout=3)
+    return (json.loads(p.stdout) or [{}])[0] if not p.returncode else {}
+
+
+def suma_local(info, devices):
+    # The address in the V1.3 example is only a candidate, never add a route.
+    candidate = "169.254.0.17"
+    record = route(candidate)
+    dev = record.get("dev", "")
+    info.update(candidate=candidate, candidate_dev=dev, via_gateway=bool(record.get("gateway")))
+    if not devices:
+        info["state"] = "suma_no_usb"
+        return info
+    info["state"] = "suma_no_link"
+    match = [d for d in devices if d["name"] == dev]
+    src = record.get("prefsrc", "")
+    if (len(match) != 1 or record.get("gateway") or not src or src == candidate
+            or not ipaddress.IPv4Address(src).is_link_local):
+        return info
+    cfg = json.loads(Path("/etc/pxe-agent.json").read_text())
+    fleet = str(ipaddress.IPv4Address(urlsplit(cfg["url"]).hostname))
+    fleet_dev = route(fleet).get("dev")
+    defaults = json.loads(subprocess.check_output(["ip","-j","-4","route","show","default"],timeout=3))
+    if not fleet_dev or fleet_dev == dev or any(r.get("dev") == dev for r in defaults):
+        return info
+    info.pop("state")
+    info.update(match[0], service=candidate, port=443, host=src, local_only=True, mode=3)
+    return info
+
+
 def discover():
     path = Path("/sys/firmware/dmi/tables/DMI")
     try:
@@ -78,6 +121,11 @@ def discover():
         entries = []
     devices = list(usb())
     info = dict(type42=len(entries), usb=[d["vid"] + ":" + d["pid"] for d in devices])
+    model = suma_model()
+    if model:
+        info.update(suma_model=model, adapter="Suma V1.3")
+        if not entries:
+            return suma_local(info, devices)
     matches = [
         dict(r, **{"name": d["name"], "mac": d["mac"]})
         for r in entries
@@ -143,6 +191,8 @@ def prepare():
         if d.get("state") != "no_usb":
             break
         time.sleep(0.5)
+    if d.get("local_only"):
+        return
     config = network(d)
     if not config:
         return
@@ -167,7 +217,7 @@ def prepare():
 def validpath(path):
     return (
         isinstance(path, str)
-        and path.startswith("/redfish/v1/")
+        and (path.startswith("/redfish/v1/") or path == "/redfish/v1")
         and not re.search(r"\.\.|[\\#\x00-\x20]|%2e|%2f", path, re.I)
     )
 
@@ -246,18 +296,48 @@ def resource_link(client, obj):
     return obj if validpath(obj) else ""
 
 
+def attributes(resource):
+    values = resource.get("Attributes", resource.get("Atributes"))
+    if not isinstance(values, dict):
+        return {}
+    return {
+        k[:160]: str(v)[:256] for k, v in list(values.items())[:4096]
+        if isinstance(v, (str, int, float, bool))
+        and not re.search("pass|pwd|secret|key|token|credential|community|chap|cert|private", k, re.I)
+    }
+
+def suma_read(client, out):
+    # R6240H0/R6240A0/R6440H0 V1.3, sections 3.3.16–18, 3.5.56.
+    base = "/redfish/v1/Systems/1/Bios"
+    out["suma_v13"] = True
+    for kind, path, target in (
+        ("Bios", base, "bios"), ("SD", base+"/SD", "bios_sd"),
+        ("Settings", base+"/Settings", "bios_settings"),
+        ("HostInterfaces", "/redfish/v1/Managers/1/HostInterfaces", None)):
+        try:
+            code, obj = client.request(path)
+        except (OSError, ValueError, http.client.HTTPException):
+            code, obj = 0, {}
+        out["bios_checks"].append([kind, code])
+        if code != 200 or not isinstance(obj, dict):
+            if kind != "Bios":
+                out["errors"].append([kind,code])
+            if code == 401:
+                break
+            continue
+        if target:
+            out[target] = attributes(obj)
+            if kind == "Bios" and out[target]:
+                out.update(bios_source="suma")
+                out["types"].append("Bios")
+        else:
+            out["host_type"] = str(obj.get("HostInterfaceType",obj.get("HostInterfacType","")))[:64]
+            if isinstance(obj.get("InterfaceEnabled"), bool):
+                out["host_enabled"] = obj["InterfaceEnabled"]
+
+
 def read_bios(client, system, path, out):
     """Read live settings before the large inventory walk. Never substitute pending values."""
-    def attributes(resource):
-        values = resource.get("Attributes")
-        if not isinstance(values, dict):
-            return {}
-        return {
-            k[:160]: str(v)[:256] for k, v in list(values.items())[:4096]
-            if isinstance(v, (str, int, float, bool))
-            and not re.search("pass|pwd|secret|key|token|credential|community|chap|cert|private", k, re.I)
-        }
-
     def get(uri, kind):
         try:
             status, data = client.request(uri)
@@ -299,6 +379,11 @@ def read_bios(client, system, path, out):
 
 def collect(client, root, out):
     out.update(bios_checks=[], bios_settings={}, bios_source="")
+    if client.d.get("suma_model"):
+        suma_read(client,out)
+        if ["Bios",401] in out["bios_checks"]:
+            out.update(state="partial", errors=[["Bios",401]])
+            return
     todo = deque()
     seen = set()
 
@@ -341,7 +426,7 @@ def collect(client, root, out):
         if status != 200 or not isinstance(node, dict):
             out["errors"].append([kind, status])
             continue
-        if kind == "Systems" and "Members" not in node and not out["bios"] and len(out["bios_checks"]) < 12:
+        if kind == "Systems" and "Members" not in node and not out.get("suma_v13") and not out["bios"] and len(out["bios_checks"]) < 12:
             read_bios(client, node, path, out)
         links(node, kind)
         if isinstance(node.get("Links"), dict):
@@ -460,12 +545,14 @@ def scan(fetch):
         info = discover()
         if info.get("state"):
             return info
-        if not network(info):
+        if not info.get("local_only") and not network(info):
             return dict(info, state="unsupported")
-        if not configured(info):
+        if not info.get("local_only") and not configured(info):
             return dict(info, state="unconfigured")
         client = Client(info)
         status, root = client.request("/redfish/v1/")
+        if info.get("suma_model") and status == 404:
+            status, root = client.request("/redfish/v1")
         info.update(pin=client.pin, http=status)
         if status not in (200, 401, 403) or not isinstance(root, dict):
             return dict(info, state="bad_root")

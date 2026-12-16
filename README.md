@@ -1,4 +1,37 @@
-# PXE Fleet 管理控制台 0.11.2
+# PXE Fleet 管理控制台 0.11.3
+
+## v0.11.3 · 曙光本机 Redfish 采集
+
+适配 R6240H0、R6240A0、R6440H0，依据《BMC Redfish 接口说明文档 V1.3》。保留原有管理机和 Agent 通信方式，BMC 请求从 Client 的内部网络接口发出。无需外接 BMC 网线，但固件必须已向操作系统提供可用的内部网络接口。KCS 不能直接承载本版的 HTTPS 请求。文档没有给出用 IPMI KCS 打开该网卡的指令。
+
+### 先检测，可跳过管理机升级
+
+将包内 Suma-Redfish-check.sh 全文粘贴到原控制台脚本库，超时设为 60 秒，单独下发到目标 Client。也可在 Client 上以 root 运行 bash Suma-Redfish-check.sh。查看执行记录正文。代码只检查 DMI、USB、路由和本机 HTTPS 根资源，不填写凭据，不修改网络。任务成功只代表检测结束。
+
+- suma_no_usb 表示缺少可用的 USB 主机接口。检查 BIOS → Advanced → Redfish Host Interface Settings，记录 Redfish Select Switch、实际 IP、掩码及端口（如有），并请厂商确认 BMC 是否在 Linux 运行阶段开放内部 USB 网卡。
+- suma_no_link 表示现有 USB 路由不能确认服务地址。第 73 页 169.254.0.17:443 是示例。优先使用 Type 42 的实际 USB 描述，仅在没有描述时对已有独立 USB 直连链路使用示例地址。经业务网关的请求会被跳过。不要手工把地址加到 PXE 业务口。
+- 看到本机接口、HTTP 200/401/403 和证书指纹后再安装。根资源应答不能保证 BIOS 一定可读。证书请通过可信渠道核对。
+
+### 已有 v0.11.x 的离线升级
+
+等待构建和任务全部结束，在管理机解压后的 pxe-console 目录执行 sudo bash upgrade-offline.sh。只使用已有依赖，自动备份程序和数据库到 /root，重启控制台会断开网页 SSH。保留镜像、DHCP、证书、厂商包和现有配置。该脚本针对标准安装路径。已有自定义代码请先另存。
+
+1. 用 HTTPS 打开控制台，核对管理机证书后使用原管理员令牌登录，强制刷新。脚本库自动加入只读检测和临时安装两个任务。不会自动下发。
+2. 仅在检测通过后，选择目标设备，单独运行「曙光 Redfish v1.3 · 临时安装采集模块（重启 Agent）」。需要带 redfish.broker 的在线 Agent（例如 0.10.1、0.11.2）。脚本复查连接，替换当前 Live 环境中的 /usr/local/sbin/redfish.py，20 秒后重启 pxe-agent。等待重新签到，期间不要下发其他任务。原文件备份在 /run/pxe-redfish-pre-0113.py。普通无持久化 Live 重启即还原，需再次下发。手动还原可执行 sudo cp /run/pxe-redfish-pre-0113.py /usr/local/sbin/redfish.py && sudo systemctl restart pxe-agent。
+3. 在「设备管理 → Redfish 设置」启用采集。在「硬件详情 → Redfish → 凭据与授权」保存单机只读账号，核对指纹后信任设备，重新扫描并刷新详情。沿用原管理端加密凭据库，脚本中没有密码。Agent 版本号保留原镜像值，在 Redfish 诊断中查看 Suma V1.3。
+4. 「BIOS / BMC」和硬件导出分别列出当前值、SD 设置资源、可能未生效的设置。缺少某组时查 Redfish 诊断中的 HTTP 状态。401 检查认证，403 检查权限，404 检查固件是否提供该资源，0 表示请求或解析失败。不会用 SD 或 Settings 冒充当前值。
+
+### 文档对应关系
+
+| 章节 | 请求 | 用途 |
+|---|---|---|
+| 3.1.1 | POST /redfish/v1/SessionService/Sessions | 获取临时会话并在结束时注销 |
+| 3.3.16 | GET /redfish/v1/Systems/1/Bios | 当前 Attributes |
+| 3.3.17 | GET /redfish/v1/Systems/1/Bios/SD | SD 设置资源 |
+| 3.3.18 | GET /redfish/v1/Systems/1/Bios/Settings | 修改的设置 |
+| 3.5.56 | GET /redfish/v1/Managers/1/HostInterfaces | 主机接口类型和启用状态，须先能访问 Redfish |
+
+以下是历史版本说明。使用上面的在线模块更新流程无需重新构建镜像。
 
 ## v0.11.2 带外 BIOS 采集
 
@@ -26,15 +59,15 @@ Agent 经本机 USB 管理接口访问 BMC，无需给 PXE VM 新增网卡。优
 先提交编辑内容，等待构建及远程任务结束。服务重启会断开现有网页 SSH 会话。Windows PowerShell 执行
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.11.2.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.11.3.zip" geng@192.168.254.10:/home/geng/
 ssh geng@192.168.254.10
 ```
 
 PXE 虚拟机执行
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.11.2.zip -d /home/geng/PXE-Fleet-v0.11.2 &&
-sudo bash /home/geng/PXE-Fleet-v0.11.2/pxe-console/upgrade.sh &&
+unzip -o /home/geng/PXE-Fleet-v0.11.3.zip -d /home/geng/PXE-Fleet-v0.11.3 &&
+sudo bash /home/geng/PXE-Fleet-v0.11.3/pxe-console/upgrade.sh &&
 sudo systemctl is-active pxe-console
 ```
 
