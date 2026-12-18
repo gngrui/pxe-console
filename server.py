@@ -1170,9 +1170,17 @@ class Handler(BaseHTTPRequestHandler):
                 device = b["device"]
                 if isinstance(device,str) and device.startswith("local:"):
                     import pwd
-                    if DEMO or not trusted(self):
-                        raise ValueError("本地终端仅允许管理来源，请用 SSH 隧道访问 127.0.0.1:8088")
-                    pwd.getpwnam("geng")
+                    # Direct management UI only. Keep disk operations on trusted().
+                    host = self.headers.get("Host", "")
+                    direct = (web and origin in ("http://"+host, "https://"+host)
+                              and host.split(":")[0] == urlsplit(URL).hostname
+                              and not (CONF/"management-ips").exists())
+                    if DEMO or not (trusted(self) or direct):
+                        raise ValueError("请从配置的管理地址打开终端，并检查管理 IP 清单")
+                    try:
+                        pwd.getpwnam("geng")
+                    except KeyError:
+                        raise ValueError("管理机缺少本地用户 geng")
                     name = device[6:]
                     if not re.fullmatch("[a-zA-Z0-9_-]{1,32}",name):
                         raise ValueError("会话名称无效")

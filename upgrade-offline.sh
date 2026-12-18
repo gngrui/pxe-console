@@ -15,7 +15,7 @@ with sqlite3.connect(sys.argv[1]) as c:
         if c.execute("SELECT 1 FROM "+table+" WHERE status IN ('building','queued','running','canceling')").fetchone():
             sys.exit("Wait for queued/running jobs and builds to finish")
 PY
-backup=$(mktemp -d /root/pxe-console-0174-XXXXXXXX)
+backup=$(mktemp -d /root/pxe-console-0175-XXXXXXXX)
 echo "Backup: $backup"
 cp -a "$dst" "$backup/program"
 systemctl stop pxe-console
@@ -41,4 +41,4 @@ systemctl start pxe-console
 sleep 3
 systemctl is-active --quiet pxe-console
 trap - ERR
-echo '0.17.4 installed. Refresh browser. No client tasks dispatched.'
+echo '0.17.5 installed. Refresh browser. No client tasks dispatched.'

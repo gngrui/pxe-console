@@ -171,7 +171,9 @@ async function library(){
      if(convert)return script({name:f.name,body:await r.text()});
      const a=document.createElement("a");a.href=URL.createObjectURL(await r.blob());a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);return
     }
-    case "移动":{const dest=prompt("相对文件库根目录的新路径",p);if(dest&&dest!==p)await api(fileURL("move",p,dest),{});break}
+    case "移动":{
+     const dest=prompt("输入已有目录或新路径（相对文件库根目录，同名嵌套自动合并） · .. 上级 · / 根目录",p);
+     if(dest&&dest!==p)await api(fileURL("move",p,dest),{});break}
     case "删除":if(confirm("删除 "+p+"？仅能删除空目录。"))await api(fileURL("delete",p),{});break
    }
    directoryCache.clear();await library()

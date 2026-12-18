@@ -1,6 +1,6 @@
 """Filesystem-backed library. No user-supplied path may traverse symlinks."""
 import tempfile
-from agent.archive_ops import pack, unpack
+from agent.archive_ops import pack, unpack, publish_dir
 import hashlib, os, shutil, threading, uuid
 from pathlib import Path
 from urllib.parse import quote
@@ -18,6 +18,44 @@ def child(root,name):
 
 def digest(p):
     with p.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
+
+def move_entry(root, src, target):
+    """Move into an existing directory, or rename to an unused path."""
+    if not target:
+        raise ValueError("请输入目标目录或新路径")
+    if target == ".." or target.startswith("../"):
+        if src.parent == root:
+            raise ValueError("已在文件库根目录")
+        dest = child(src.parent.parent, target[3:])
+    else:
+        dest = child(root, target.lstrip("/"))
+    if dest.is_dir() and dest != src.parent:
+        dest = child(dest, src.name)
+    elif dest == src.parent and src.name != src.parent.name:
+        raise ValueError("已经位于此目录")
+    if dest == src.parent and src.is_dir() and src.name == dest.name and dest != root:
+        # tools/foo/foo -> tools/foo. Check all collisions before moving any item.
+        items = list(src.iterdir())
+        for item in items:
+            if os.path.lexists(dest/item.name):
+                raise ValueError("同名冲突，未移动任何内容："+item.name)
+        moved = []
+        try:
+            for item in items:
+                publish_dir(item, dest/item.name)
+                moved.append(item)
+            src.rmdir()
+        except OSError:
+            for item in reversed(moved):
+                publish_dir(dest/item.name, item)
+            raise
+        return
+    if dest == src or dest.is_relative_to(src):
+        raise ValueError("不能移动到自身或其子目录")
+    if os.path.lexists(dest):
+        raise ValueError("目标同名文件或目录已存在："+dest.name)
+    publish_dir(src,dest)
+
 
 def serve(h,data,q,post,agent):
     root=data/"repository"
@@ -100,9 +138,7 @@ def serve(h,data,q,post,agent):
             if p.is_dir(): p.rmdir()
             else: p.unlink()
         elif op=="move":
-            dest=child(root,arg("to"))
-            if dest.exists(): raise ValueError("目标已存在")
-            p.rename(dest)
+            move_entry(root,p,arg("to"))
         else: raise ValueError("无效操作")
     return h.send(dict(ok=True))
 

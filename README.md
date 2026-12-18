@@ -1,4 +1,10 @@
-# PXE Fleet 0.17.4
+# PXE Fleet 0.17.5
+
+## 0.17.5 本地终端与文件移动
+
+首次展开终端默认进入管理机 geng 的 main 会话。未配置 management-ips 时，能访问配置地址的用户可直接打开本地终端，仅限隔离网络。已配置清单时继续限制来源。磁盘操作权限不变。
+
+点击「移动」，输入已有目录、相对文件库根目录的新路径、..（上级）或 /（根目录）。将 tools/stream-bench/stream-bench 移至 tools 或 .. 时自动合并一层。若外层已有同名条目，保留原状并提示冲突。
 
 ## 0.17.4 文件库
 
@@ -21,12 +27,12 @@
 等待任务队列清空。使用 geng 上传 ZIP，再以普通用户解压并通过绝对路径运行。脚本会备份程序和数据库，重启服务将断开网页终端。
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.17.4.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.17.5.zip" geng@192.168.254.10:/home/geng/
 ```
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.17.4.zip -d /home/geng/PXE-Fleet-v0.17.4
-sudo bash /home/geng/PXE-Fleet-v0.17.4/pxe-console/upgrade-offline.sh
+unzip -o /home/geng/PXE-Fleet-v0.17.5.zip -d /home/geng/PXE-Fleet-v0.17.5
+sudo bash /home/geng/PXE-Fleet-v0.17.5/pxe-console/upgrade-offline.sh
 ```
 
 按 Ctrl+F5 直接进入管理端。旧 Agent 下次签到会收到关闭 Redfish 的策略，已启动的旧扫描可能仍会完成。已有 BMC 配置保留，旧脚本不自动下发。新版镜像不启动内部管理网卡服务。IPMI 保留 mc info、fru print、lan print 和 sensor list。
@@ -69,7 +75,7 @@ ssh -N -L 127.0.0.1:8088:192.168.254.10:8088 geng@192.168.254.10
 以下操作会启用 NFS 服务，仅在隔离测试网络执行。示例网段按现场修改，建议优先限为单台测试机的 /32。NFS 数据不使用 Agent TLS，需限制服务网卡与防火墙。只向测试机开放 NFSv4 TCP 2049，检查已有 NFS 导出及其他 RPC 服务。脚本会写入 /etc/exports.d/pxe-fleet.exports，重载共享。incoming 允许指定网段写入，vault 只读。
 
 ```bash
-cd /home/geng/PXE-Fleet-v0.17.4/pxe-console
+cd /home/geng/PXE-Fleet-v0.17.5/pxe-console
 sudo apt-get update
 sudo apt-get install -y nfs-kernel-server
 sudo bash setup-imaging.sh 192.168.254.0/24
