@@ -1,4 +1,6 @@
 """Filesystem-backed library. No user-supplied path may traverse symlinks."""
+import tempfile
+from agent.archive_ops import pack, unpack
 import hashlib, os, shutil, threading, uuid
 from pathlib import Path
 from urllib.parse import quote
@@ -26,12 +28,23 @@ def serve(h,data,q,post,agent):
     arg=lambda key:q.get(key,[""])[0]
     op,name=arg("op"),arg("path")
     p=child(root,name)
-    if agent and op not in ("get","put"): raise ValueError("无效操作")
+    if agent and op not in ("get","put","tree"): raise ValueError("无效操作")
     if op=="list":
         return h.send([dict(name=f.name,folder=f.is_dir(),size=f.stat().st_size,mtime=f.stat().st_mtime)
             for f in sorted(p.iterdir(),key=lambda x:(not x.is_dir(),x.name.lower()))
             if not f.name.startswith(".") and not f.is_symlink() and (f.is_file() or f.is_dir())])
     if p==root: raise ValueError("请选择文件")
+    if op=="tree" and agent and not post and p.is_dir():
+        with tempfile.TemporaryFile(dir=data) as archive:
+            pack(p,archive,"tar.gz",contents=True)
+            archive.seek(0)
+            checksum=hashlib.file_digest(archive,"sha256").hexdigest()
+            archive.seek(0)
+            h.send_response(200)
+            h.send_header("Content-Length",str(os.fstat(archive.fileno()).st_size))
+            h.send_header("X-SHA256",checksum)
+            h.end_headers()
+            return shutil.copyfileobj(archive,h.wfile,1024**2)
     if op=="get" and p.is_file():
         with p.open("rb") as f:
             h.send_response(200)
@@ -67,7 +80,22 @@ def serve(h,data,q,post,agent):
         except FileExistsError: raise ValueError("同名文件已存在")
         finally: tmp.unlink(missing_ok=True)
     with lock:
-        if op=="mkdir": p.mkdir()
+        if op in ("pack","unpack"):
+            dest=child(root,arg("to"))
+            if dest.parent!=p.parent or dest.exists():
+                raise ValueError("请选择当前目录下未使用的名称")
+            if op=="unpack":
+                if not p.is_file(): raise ValueError("请选择压缩包")
+                unpack(p,dest)
+            else:
+                tmp=p.with_name("."+uuid.uuid4().hex)
+                try:
+                    with tmp.open("xb") as out:
+                        pack(p,out,"tar.gz" if dest.name.lower().endswith(".tar.gz") else dest.suffix.lower()[1:])
+                    os.link(tmp,dest)
+                finally:
+                    tmp.unlink(missing_ok=True)
+        elif op=="mkdir": p.mkdir()
         elif op=="delete":
             if p.is_dir(): p.rmdir()
             else: p.unlink()
@@ -83,12 +111,18 @@ def transfer(b,root):
     mode=b["mode"]
     local=b["local"]
     remote=b["remote"]
-    if mode not in ("get","put") or not local.startswith("/") or not local.isprintable():
+    if mode not in ("get","put","tree") or not local.startswith("/") or not local.isprintable():
         raise ValueError("无效文件传输")
+    if mode=="tree":
+        repo=root/"repository"
+        src=child(repo,remote)
+        if repo.is_symlink() or src==repo or not src.is_dir() or ".." in Path(local).parts or not Path(local).name:
+            raise ValueError("请选择有效的源目录和 Client 目标目录")
     if mode=="get" and not child(root/"repository",remote).is_file(): raise ValueError("文件不存在")
     cmd="python3 - "+shlex.join([mode,remote,local])+" <<'PY_FLEET'\n"
+    if mode=="tree": cmd+=(Path(__file__).parent/"agent/archive_ops.py").read_text()+"\n"
     cmd+=(Path(__file__).parent/"agent/transfer.py").read_text()+"\nPY_FLEET\n"
-    return dict(name=("发送 "+remote if mode=="get" else "回收 "+local),body=cmd,timeout=3600)
+    return dict(name=("发送 "+remote if mode!="put" else "回收 "+local),body=cmd,timeout=3600)
 
 def chunk(h,data,p,op,arg):
     # Staging outside the visible tree. A fresh random id distinguishes browser sessions.

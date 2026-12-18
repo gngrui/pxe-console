@@ -1,4 +1,12 @@
-# PXE Fleet 0.17.3
+# PXE Fleet 0.17.4
+
+## 0.17.4 文件库
+
+文件或目录行点击「压缩」，输入 .zip 或 .tar.gz 文件名。压缩包点击「解压」，输入同级新目录名，保留包内路径。支持 ZIP、TAR、TAR.GZ、TGZ、TAR.XZ 和 TAR.BZ2。源文件保留。
+
+目录行点击「发送文件夹」，输入包含目录名的 Client 绝对路径，例如 /root/tools。选择在线设备后发送，也可存为编排脚本。每台 Client 执行时获取当时的目录内容，经 HTTPS 下载和 SHA256 校验后解包。请避免传输中修改源目录。目标必须不存在。管理端需预留临时压缩包空间，Client 需要压缩包、展开内容及 64 MiB 余量。无需重建镜像。
+
+解包最多 10 万条目，保留空目录和文件可执行标志，文件权限设为 0600 或 0700。隐藏条目、链接、特殊文件和加密包不支持。不会自动运行脚本。
 
 ## 0.17.3
 
@@ -8,17 +16,17 @@
 
 仅限隔离实验网络。能访问控制台的设备可直接管理镜像、发起 SSH 和下发 root 任务。请勿将 8088 暴露到办公网或公共网络。旧管理令牌仍兼容命令行 API，Agent 认证独立保留。
 
-## 从 0.11.x、0.12.x 或 0.16.x 升级
+## 从 0.11.x、0.12.x、0.16.x 或 0.17.x 升级
 
 等待任务队列清空。使用 geng 上传 ZIP，再以普通用户解压并通过绝对路径运行。脚本会备份程序和数据库，重启服务将断开网页终端。
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.17.3.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.17.4.zip" geng@192.168.254.10:/home/geng/
 ```
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.17.3.zip -d /home/geng/PXE-Fleet-v0.17.3
-sudo bash /home/geng/PXE-Fleet-v0.17.3/pxe-console/upgrade-offline.sh
+unzip -o /home/geng/PXE-Fleet-v0.17.4.zip -d /home/geng/PXE-Fleet-v0.17.4
+sudo bash /home/geng/PXE-Fleet-v0.17.4/pxe-console/upgrade-offline.sh
 ```
 
 按 Ctrl+F5 直接进入管理端。旧 Agent 下次签到会收到关闭 Redfish 的策略，已启动的旧扫描可能仍会完成。已有 BMC 配置保留，旧脚本不自动下发。新版镜像不启动内部管理网卡服务。IPMI 保留 mc info、fru print、lan print 和 sensor list。
@@ -54,14 +62,14 @@ ssh -N -L 127.0.0.1:8088:192.168.254.10:8088 geng@192.168.254.10
 
 真实目录 /var/lib/pxe-console/repository 在首次访问时创建。通过 SCP 上传至 /home/geng 后，可 sudo cp 文件至 repository/tools/，再点刷新。脚本仍在 SQLite，原 ID 和编排引用保持不变。「我的脚本 → 存为文件」与「转为脚本」产生独立副本，后续修改不会联动。
 
-浏览器分块上传支持同浏览器重新选择同一文件继续。未完成分块暂存在 /var/lib/pxe-console/upload-staging 。文件分发和回收选择在线设备及 Client 绝对路径，每次一份文件，可多台。回收路径为 results/序列号/随机批次/文件名，缺少 DMI 序列号时用 client。文件传输使用 Agent HTTPS 与 SHA256，拒绝覆盖，收到的文件默认不执行。点击另存为编排脚本即可加入功能编排。引用按路径解析，移动文件后需修改步骤。单次传输超时 1 小时。浏览器下载会占用浏览器内存，大文件建议通过 SSH 复制。
+浏览器分块上传支持同浏览器重新选择同一文件继续。未完成分块暂存在 /var/lib/pxe-console/upload-staging 。文件分发和回收选择在线设备及 Client 绝对路径，发送支持单文件或整目录，回收支持单文件，可多台。回收路径为 results/序列号/随机批次/文件名，缺少 DMI 序列号时用 client。文件传输使用 Agent HTTPS 与 SHA256，拒绝覆盖，收到的文件默认不执行。点击另存为编排脚本即可加入功能编排。引用按路径解析，移动文件后需修改步骤。单次传输超时 1 小时。浏览器下载会占用浏览器内存，大文件建议通过 SSH 复制。
 
 ### 3. 启用磁盘克隆
 
 以下操作会启用 NFS 服务，仅在隔离测试网络执行。示例网段按现场修改，建议优先限为单台测试机的 /32。NFS 数据不使用 Agent TLS，需限制服务网卡与防火墙。只向测试机开放 NFSv4 TCP 2049，检查已有 NFS 导出及其他 RPC 服务。脚本会写入 /etc/exports.d/pxe-fleet.exports，重载共享。incoming 允许指定网段写入，vault 只读。
 
 ```bash
-cd /home/geng/PXE-Fleet-v0.17.3/pxe-console
+cd /home/geng/PXE-Fleet-v0.17.4/pxe-console
 sudo apt-get update
 sudo apt-get install -y nfs-kernel-server
 sudo bash setup-imaging.sh 192.168.254.0/24

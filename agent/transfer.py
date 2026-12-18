@@ -22,7 +22,8 @@ def transfer(mode,remote,local):
             f.seek(0)
             req=http.Request(api+url.urlencode(dict(op=mode,path=remote)),f,headers)
             with opener.open(req,timeout=300) as r: print(remote,json.load(r))
-    elif mode=="get":
+    elif mode in ("get","tree"):
+        if p.exists() or p.is_symlink(): raise ValueError("目标已存在 "+str(p))
         p.parent.mkdir(parents=True,exist_ok=True)
         req=http.Request(api+url.urlencode(dict(op=mode,path=remote)),headers=headers)
         with opener.open(req,timeout=300) as r,tempfile.NamedTemporaryFile(dir=p.parent) as f:
@@ -31,7 +32,10 @@ def transfer(mode,remote,local):
                 sha.update(buf);f.write(buf)
             f.flush()
             if sha.hexdigest()!=r.headers["X-SHA256"]: raise ValueError("SHA256 mismatch")
-            os.link(f.name,p)
+            if mode=="tree":
+                unpack(f.name,p)
+            else:
+                os.link(f.name,p)
             print(p,sha.hexdigest())
     else: raise ValueError(mode)
 if __name__=="__main__": transfer(*sys.argv[1:])
