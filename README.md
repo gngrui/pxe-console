@@ -1,4 +1,10 @@
-# PXE Fleet 0.17.2
+# PXE Fleet 0.17.3
+
+## 0.17.3
+
+升级前清空任务队列，确认不同机器整机 SN 不重复。首次启动按 SN 合并旧设备，采用最近签到信息并迁移任务引用。旧 UUID 占位记录保留供查阅。Agent 仍用 0.17.2。
+
+文件库 → 我的脚本新增 stream_bench.sh（单文件，超时 3600 秒）。默认结果在 Client 的 /root/results/ 下。原始说明见 stream-bench/README.md。仅首次导入，不自动执行。
 
 仅限隔离实验网络。能访问控制台的设备可直接管理镜像、发起 SSH 和下发 root 任务。请勿将 8088 暴露到办公网或公共网络。旧管理令牌仍兼容命令行 API，Agent 认证独立保留。
 
@@ -7,12 +13,12 @@
 等待任务队列清空。使用 geng 上传 ZIP，再以普通用户解压并通过绝对路径运行。脚本会备份程序和数据库，重启服务将断开网页终端。
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.17.2.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.17.3.zip" geng@192.168.254.10:/home/geng/
 ```
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.17.2.zip -d /home/geng/PXE-Fleet-v0.17.2
-sudo bash /home/geng/PXE-Fleet-v0.17.2/pxe-console/upgrade-offline.sh
+unzip -o /home/geng/PXE-Fleet-v0.17.3.zip -d /home/geng/PXE-Fleet-v0.17.3
+sudo bash /home/geng/PXE-Fleet-v0.17.3/pxe-console/upgrade-offline.sh
 ```
 
 按 Ctrl+F5 直接进入管理端。旧 Agent 下次签到会收到关闭 Redfish 的策略，已启动的旧扫描可能仍会完成。已有 BMC 配置保留，旧脚本不自动下发。新版镜像不启动内部管理网卡服务。IPMI 保留 mc info、fru print、lan print 和 sensor list。
@@ -55,7 +61,7 @@ ssh -N -L 127.0.0.1:8088:192.168.254.10:8088 geng@192.168.254.10
 以下操作会启用 NFS 服务，仅在隔离测试网络执行。示例网段按现场修改，建议优先限为单台测试机的 /32。NFS 数据不使用 Agent TLS，需限制服务网卡与防火墙。只向测试机开放 NFSv4 TCP 2049，检查已有 NFS 导出及其他 RPC 服务。脚本会写入 /etc/exports.d/pxe-fleet.exports，重载共享。incoming 允许指定网段写入，vault 只读。
 
 ```bash
-cd /home/geng/PXE-Fleet-v0.17.2/pxe-console
+cd /home/geng/PXE-Fleet-v0.17.3/pxe-console
 sudo apt-get update
 sudo apt-get install -y nfs-kernel-server
 sudo bash setup-imaging.sh 192.168.254.0/24
@@ -228,7 +234,7 @@ sudo cp /var/www/html/boot-managed.ipxe /var/www/html/boot.ipxe
 
 - Nginx 80：静态 iPXE 引导文件、版本化镜像。8088：控制台 API，Agent 主动签到、动态引导脚本。
 - 镜像目录 /var/www/html/live/{x86_64,arm64}/versions/<version>。发布通过同文件系统目录 rename，构建不覆盖旧版本，生成 SHA256SUMS。SQLite 分架构保存当前下发版本。构建目录 /root/live/managed，日志和数据库 /var/lib/pxe-console。构建目录会积累，占用较多磁盘，管理员需在确认无挂载且构建结束后清理。
-- 设备以来源 IP + 整机 DMI SN 的 SHA256 识别，同 SN 不同 IP 留独立记录。无有效 SN 时退化 UUID / boot ID。重启识别 boot ID，在线依据最近签到（90 秒）。Agent 每 8 秒签到、约每 5 分钟采集；初次采集完成才注册。单机顺序执行，脚本成功才继续，失败即停止。任务下发时固化脚本内容快照，修改脚本不影响既有任务。
+- 设备仅按整机 DMI SN 识别，IP 随签到更新。无有效 SN 时拒绝登记。重启识别 boot ID，在线依据最近签到（90 秒）。Agent 每 8 秒签到、约每 5 分钟采集；先注册再采集。单机顺序执行，脚本成功才继续，失败即停止。任务下发时固化脚本内容快照，修改脚本不影响既有任务。
 - SQLite 表：images、routes、devices、scripts、workflows、jobs。
 - 硬盘：lsblk JSON（设备路径、SN、型号、固件、容量、HCTL、WWN、接口、旋转属性）、smartctl -x -j、nvme list；网卡：MAC、速率、ethtool 驱动/固件；内存：dmidecode type 17 含插槽、容量、SN、料号；CPU、PCI、DMI、BMC；BIOS 参数：Linux firmware-attributes 中可读的 current_value；RAID：检测已安装的 storcli/perccli/ssacli/arcconf，并采集物理盘、逻辑盘和控制器（具体支持依赖厂商工具）。
 - 厂商 RAID CLI 不在默认 Debian 包中，需自行取得合法的 amd64/arm64 包，修改 build-image.sh 在 live-build 的 config/packages.chroot 放入对应 deb，或在构建内添加厂商软件源。硬件 RAID 下 lsblk 通常只呈现逻辑盘，不能把逻辑盘 SN 当物理盘 SN。BIOS 完整参数/网卡 SN 依硬件、驱动及厂商接口而异；无法读取的字段不伪造。

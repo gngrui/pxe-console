@@ -52,6 +52,36 @@ def write(sql, args=()):
         return c.execute(sql, args).lastrowid
 
 
+def device_id(serial):
+    return hashlib.sha256(serial.encode()).hexdigest()[:32]
+
+
+def migrate_sn(c):
+    c.execute("CREATE TABLE IF NOT EXISTS fleet_migrations(name TEXT PRIMARY KEY)")
+    if not c.execute("INSERT OR IGNORE INTO fleet_migrations VALUES('sn-v1')").rowcount:
+        return
+    # Newest registration owns the inventory and current boot credentials.
+    rows = c.execute("SELECT id,serial FROM devices ORDER BY seen DESC,rowid DESC").fetchall()
+    for old, sn in rows:
+        if not sn:
+            continue
+        new = device_id(sn)
+        if old == new:
+            continue
+        c.execute("UPDATE jobs SET device=? WHERE device=?", (new, old))
+        for table in ("bmc_profiles", "bmc_identity", "bmc_grants", "scans"):
+            c.execute(f"UPDATE OR IGNORE {table} SET device=? WHERE device=?", (new,old))
+            c.execute(f"DELETE FROM {table} WHERE device=?", (old,))
+        c.execute("UPDATE OR IGNORE devices SET id=? WHERE id=?", (new,old))
+        c.execute("DELETE FROM devices WHERE id=?", (old,))
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS devices_sn ON devices(serial)")
+    body = (BASE / "agent/stream_bench.sh").read_text()
+    name = "stream_bench.sh"
+    if c.execute("SELECT 1 FROM scripts WHERE name=?", (name,)).fetchone():
+        name = "stream_bench.sh (PXE Fleet)"
+    c.execute("INSERT INTO scripts(name,body,timeout) VALUES(?,?,3600)", (name,body))
+
+
 with db() as c:
     c.executescript("""
     PRAGMA journal_mode=WAL;
@@ -70,6 +100,8 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS previews(job INTEGER PRIMARY KEY,key TEXT,idx INTEGER,output TEXT);
     CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,device TEXT,name TEXT,steps TEXT,status TEXT,results TEXT,created REAL,updated REAL);
     """)
+    c.execute("BEGIN IMMEDIATE")
+    migrate_sn(c)
     compiler.init(c)
     c.execute(
         "CREATE TABLE IF NOT EXISTS bindings(token TEXT PRIMARY KEY,owner TEXT,arch TEXT,version TEXT)"
@@ -991,7 +1023,7 @@ class Handler(BaseHTTPRequestHandler):
                     inv = json.loads(prior[0]["inventory"])
                     if inv.get("boot_id") != b.get("boot_id"):
                         return self.send({"register": True})
-                serial = str(inv.get("serial", "")).strip()
+                serial = str(inv.get("serial") or "").strip()
                 if serial.lower() in (
                     "",
                     "none",
@@ -1000,8 +1032,8 @@ class Handler(BaseHTTPRequestHandler):
                     "to be filled by o.e.m.",
                     "not specified",
                 ):
-                    serial = "UUID:" + str(inv.get("uuid") or inv.get("boot_id"))
-                d = hashlib.sha256((ip + "|" + serial).encode()).hexdigest()[:32]
+                    raise ValueError("缺少有效整机 SN，无法注册")
+                d = device_id(serial)
                 with db() as c:
                     c.execute("BEGIN IMMEDIATE")
                     old = c.execute(
@@ -1037,7 +1069,7 @@ class Handler(BaseHTTPRequestHandler):
                                 else time.time()
                             )
                         c.execute(
-                            "INSERT INTO devices VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen,inventory=excluded.inventory",
+                            "INSERT INTO devices VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ip=excluded.ip,seen=excluded.seen,inventory=excluded.inventory",
                             (d, ip, serial, time.time(), json.dumps(inv)),
                         )
                     c.execute(

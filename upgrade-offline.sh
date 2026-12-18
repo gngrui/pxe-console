@@ -34,11 +34,11 @@ with sqlite3.connect(sys.argv[1]) as src, sqlite3.connect(sys.argv[2]) as dest:
 PY
 install -m644 depot.py imaging.py terminal.py validate_storcli.py fleet_ops.py server.py kernel.py catalog.py base-packages.txt "$dst/"
 install -m755 build-image.sh "$dst/"
-install -m644 agent/{transfer.py,fleet_disk.py,agent.py,pxe-agent.service,stream.c,stream.sh} "$dst/agent/"
+install -m644 agent/{transfer.py,fleet_disk.py,agent.py,pxe-agent.service,stream.c,stream.sh,stream_bench.sh} "$dst/agent/"
 install -m644 agent/{redfish,suma_task}.py "$dst/agent/"
 install -m644 static/{imaging.js,depot.js,index.html,app.js,fleet.js,hardware.js,console.js,extensions.js,style.css} "$dst/static/"
 systemctl start pxe-console
 sleep 3
 systemctl is-active --quiet pxe-console
 trap - ERR
-echo '0.17.2 installed. Refresh browser. No client tasks dispatched.'
+echo '0.17.3 installed. Refresh browser. No client tasks dispatched.'
