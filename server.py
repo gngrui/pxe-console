@@ -403,12 +403,17 @@ def terminal(device):
     return bridge.issue((ip, " ".join(key[:2])))
 
 
+MANAGEMENT = os.getenv("PXE_MANAGEMENT_BIND", "")
+MANAGER = os.getenv("PXE_MANAGER_IP", "")
+WEB_HOST = MANAGEMENT or urlsplit(URL).hostname
+
+
 def trusted(h):
     addr = h.client_address[0]
     if addr in ("127.0.0.1","::1",urlsplit(URL).hostname) and h.headers.get("Host","").startswith(("127.0.0.1:","localhost:")):
         return h.headers.get("Host","").split(":")[0] in ("localhost","127.0.0.1")
     allow = CONF/"management-ips"
-    return allow.is_file() and addr in allow.read_text().split() and h.headers.get("Host","").split(":")[0] == urlsplit(URL).hostname
+    return allow.is_file() and addr in allow.read_text().split() and h.headers.get("Host","").split(":")[0] == WEB_HOST
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -443,6 +448,14 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         q = parse_qs(urlsplit(self.path).query)
         try:
+            role = getattr(self.server, "role", "combined")
+            deployment = path.startswith(("/boot/", "/agent/"))
+            if role == "deployment" and not deployment:
+                return self.send({"error": "请使用管理网络"}, 403)
+            if role == "management":
+                host = self.headers.get("Host", "").split(":")[0]
+                if deployment or host != WEB_HOST or self.client_address[0] not in (MANAGER, MANAGEMENT):
+                    return self.send({"error": "管理来源或接口不匹配"}, 403)
             if not post and path == "/ws/terminal":
                 return bridge.connect(self, CONF, DATA)
             if not post and path in (
@@ -1173,7 +1186,7 @@ class Handler(BaseHTTPRequestHandler):
                     # Direct management UI only. Keep disk operations on trusted().
                     host = self.headers.get("Host", "")
                     direct = (web and origin in ("http://"+host, "https://"+host)
-                              and host.split(":")[0] == urlsplit(URL).hostname
+                              and host.split(":")[0] == WEB_HOST
                               and not (CONF/"management-ips").exists())
                     if DEMO or not (trusted(self) or direct):
                         raise ValueError("请从配置的管理地址打开终端，并检查管理 IP 清单")
@@ -1200,12 +1213,32 @@ class Handler(BaseHTTPRequestHandler):
             self.send({"error": "服务内部错误"}, 500)
 
 
+def make_listeners(bind, port):
+    if not MANAGEMENT:
+        return [bmc.listener(ThreadingHTTPServer, Handler, bind, CONF, port)]
+    addresses = [ipaddress.IPv4Address(x) for x in (bind, MANAGEMENT, MANAGER)]
+    if len(set(addresses)) != 3 or any(x.is_unspecified or x.is_multicast for x in addresses):
+        raise ValueError("部署、管理及管理主机地址必须是不同的单播地址")
+    management = ThreadingHTTPServer((MANAGEMENT, port), Handler)
+    management.role = "management"
+    try:
+        deployment = bmc.listener(ThreadingHTTPServer, Handler, bind, CONF, management.server_port)
+    except Exception:
+        management.server_close()
+        raise
+    deployment.role = "deployment"
+    return [management, deployment]
+
+
 if __name__ == "__main__":
     bind = os.getenv("PXE_BIND", "127.0.0.1")
     port = int(os.getenv("PXE_PORT", "8088"))
     if not DEMO:
+        listeners = make_listeners(bind, port)
+        http = listeners[0]
+        for other in listeners[1:]:
+            threading.Thread(target=other.serve_forever, daemon=True).start()
         threading.Thread(target=loop, daemon=True).start()
-        http = bmc.listener(ThreadingHTTPServer, Handler, bind, CONF, port)
     else:
         http = ThreadingHTTPServer((bind, port), Handler)
     http.serve_forever()
