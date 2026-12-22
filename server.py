@@ -404,11 +404,12 @@ def terminal(device):
 
 
 MANAGEMENT = os.getenv("PXE_MANAGEMENT_BIND", "")
-MANAGER = os.getenv("PXE_MANAGER_IP", "")
 WEB_HOST = MANAGEMENT or urlsplit(URL).hostname
 
 
 def trusted(h):
+    if getattr(h.server, "role", None) == "management":
+        return True
     addr = h.client_address[0]
     if addr in ("127.0.0.1","::1",urlsplit(URL).hostname) and h.headers.get("Host","").startswith(("127.0.0.1:","localhost:")):
         return h.headers.get("Host","").split(":")[0] in ("localhost","127.0.0.1")
@@ -454,8 +455,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({"error": "请使用管理网络"}, 403)
             if role == "management":
                 host = self.headers.get("Host", "").split(":")[0]
-                if deployment or host != WEB_HOST or self.client_address[0] not in (MANAGER, MANAGEMENT):
-                    return self.send({"error": "管理来源或接口不匹配"}, 403)
+                if deployment or host != WEB_HOST:
+                    return self.send({"error": "管理地址或接口不匹配"}, 403)
             if not post and path == "/ws/terminal":
                 return bridge.connect(self, CONF, DATA)
             if not post and path in (
@@ -1216,9 +1217,9 @@ class Handler(BaseHTTPRequestHandler):
 def make_listeners(bind, port):
     if not MANAGEMENT:
         return [bmc.listener(ThreadingHTTPServer, Handler, bind, CONF, port)]
-    addresses = [ipaddress.IPv4Address(x) for x in (bind, MANAGEMENT, MANAGER)]
-    if len(set(addresses)) != 3 or any(x.is_unspecified or x.is_multicast for x in addresses):
-        raise ValueError("部署、管理及管理主机地址必须是不同的单播地址")
+    addresses = [ipaddress.IPv4Address(x) for x in (bind, MANAGEMENT)]
+    if len(set(addresses)) != 2 or any(x.is_unspecified or x.is_multicast for x in addresses):
+        raise ValueError("部署和管理地址必须是不同的单播地址")
     management = ThreadingHTTPServer((MANAGEMENT, port), Handler)
     management.role = "management"
     try:

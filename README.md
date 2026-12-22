@@ -1,14 +1,14 @@
-# PXE Fleet 0.18.0
+# PXE Fleet 0.18.1
 
-## 0.18.0 三网卡部署（从 0.17.5 升级）
+## 0.18.1 三网卡部署（从 0.17.5 或 0.18.0 升级）
 
-Windows 通过 VMnet1 连接 ens38（192.168.253.10/24），桥接网卡 ens37 保留 192.168.254.10/24，ens33 使用 NAT。确认 Windows 的 VMnet1 地址后，从 Host-only SSH 会话进入解压后的 pxe-console 目录，等待队列清空，执行以下命令。将参数换成实际的 Windows VMnet1 地址。
+Windows 通过 VMnet1 连接 ens38（192.168.253.10/24），桥接网卡 ens37 保留 192.168.254.10/24，ens33 使用 NAT。从 Host-only SSH 会话进入解压后的 pxe-console 目录，等待队列清空，执行以下命令。
 
 ```bash
-sudo bash upgrade-split.sh 192.168.253.1
+sudo bash upgrade-split.sh
 ```
 
-脚本调用 upgrade-offline.sh，无需再单独运行。配置文件为 /etc/systemd/system/pxe-console.service.d/18-management.conf。8088 管理入口使用 http://192.168.253.10:8088 ，限指定 Windows 地址及管理地址本机；若已有 management-ips，须预先包含 Windows 地址。部署入口保留 /boot/ 和 /agent/，继续使用原证书。部署入口无法访问 Web 管理。仅限隔离实验网。脚本不修改系统 SSH、Nginx、dnsmasq 或网卡配置。管理入口仍使用 HTTP，不能将 VMnet1 接到不可信网络。
+脚本调用 upgrade-offline.sh，无需再单独运行。配置文件为 /etc/systemd/system/pxe-console.service.d/18-management.conf。8088 管理入口使用 http://192.168.253.10:8088 ，分离模式忽略旧 PXE_MANAGER_IP 和 management-ips。任何可达管理地址的主机均可操作管理 API、终端和磁盘功能。单地址兼容模式仍保留原来源限制。部署入口保留 /boot/ 和 /agent/，继续使用原证书。部署入口无法访问 Web 管理。仅限隔离实验网。脚本不修改系统 SSH、Nginx、dnsmasq 或网卡配置。管理入口仍使用 HTTP，不能将 VMnet1 接到不可信网络。
 
 如需恢复原监听模式，移除上述新增的 18-management.conf 后执行 sudo systemctl daemon-reload 和 sudo systemctl restart pxe-console。原部署地址会重新开放管理功能。单独运行 upgrade-offline.sh 会保留原监听模式。
 
@@ -39,12 +39,12 @@ sudo bash upgrade-split.sh 192.168.253.1
 等待任务队列清空。使用 geng 上传 ZIP，再以普通用户解压并通过绝对路径运行。脚本会备份程序和数据库，重启服务将断开网页终端。
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.18.0.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.18.1.zip" geng@192.168.254.10:/home/geng/
 ```
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.18.0.zip -d /home/geng/PXE-Fleet-v0.18.0
-sudo bash /home/geng/PXE-Fleet-v0.18.0/pxe-console/upgrade-offline.sh
+unzip -o /home/geng/PXE-Fleet-v0.18.1.zip -d /home/geng/PXE-Fleet-v0.18.1
+sudo bash /home/geng/PXE-Fleet-v0.18.1/pxe-console/upgrade-offline.sh
 ```
 
 按 Ctrl+F5 直接进入管理端。旧 Agent 下次签到会收到关闭 Redfish 的策略，已启动的旧扫描可能仍会完成。已有 BMC 配置保留，旧脚本不自动下发。新版镜像不启动内部管理网卡服务。IPMI 保留 mc info、fru print、lan print 和 sensor list。
@@ -87,7 +87,7 @@ ssh -N -L 127.0.0.1:8088:192.168.254.10:8088 geng@192.168.254.10
 以下操作会启用 NFS 服务，仅在隔离测试网络执行。示例网段按现场修改，建议优先限为单台测试机的 /32。NFS 数据不使用 Agent TLS，需限制服务网卡与防火墙。只向测试机开放 NFSv4 TCP 2049，检查已有 NFS 导出及其他 RPC 服务。脚本会写入 /etc/exports.d/pxe-fleet.exports，重载共享。incoming 允许指定网段写入，vault 只读。
 
 ```bash
-cd /home/geng/PXE-Fleet-v0.18.0/pxe-console
+cd /home/geng/PXE-Fleet-v0.18.1/pxe-console
 sudo apt-get update
 sudo apt-get install -y nfs-kernel-server
 sudo bash setup-imaging.sh 192.168.254.0/24

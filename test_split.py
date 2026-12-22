@@ -8,11 +8,11 @@ with tempfile.TemporaryDirectory() as tmp:
     import http.client, ssl
     from unittest.mock import patch
     s.MANAGEMENT=s.WEB_HOST="127.0.0.2"
-    s.MANAGER="127.0.0.3"
+    manager="127.0.0.3"
     management,deployment=s.make_listeners("127.0.0.1",0)
     for srv in (management,deployment):
         threading.Thread(target=srv.serve_forever,daemon=True).start()
-    def request(srv,path,status,body=None,source=s.MANAGER,tls=False):
+    def request(srv,path,status,body=None,source=manager,tls=False):
         ip,port=srv.server_address
         args=dict(timeout=5,source_address=(source,0))
         if tls:
@@ -27,8 +27,10 @@ with tempfile.TemporaryDirectory() as tmp:
         c.close()
         assert r.status==status,(path,r.status,data[:120])
         return data
-    assert b"0.18.0" in request(management,"/",200)
-    request(management,"/",403,source="127.0.0.4")
+    assert b"0.18.1" in request(management,"/",200)
+    (d/"management-ips").write_text("192.168.253.1")
+    request(management,"/",200,source="127.0.0.4")
+    request(management,"/api/presence",200,source="127.0.0.4")
     request(management,"/api/presence",200)
     request(management,"/agent/checkin",403,{})
     request(management,"/boot/amd64",403)
