@@ -225,7 +225,7 @@ def bios_step(data,path,inv):
             raise ValueError("无法确认工具架构或与 Client 不匹配")
         stream.seek(0)
         sha=hashlib.file_digest(stream,"sha256").hexdigest()
-    if inv.get("agent_version")!="0.17.2" or not inv.get("boot_id"):
-        raise ValueError("需要 v0.17.2 Agent")
+    if inv.get("agent_version") not in ("0.17.2","0.19.0") or not inv.get("boot_id"):
+        raise ValueError("需要 v0.17.2 或 v0.19.0 Agent")
     return dict(name="带内 BIOS 采集",body="exit 125",timeout=120,
                 bios=dict(path=path,cpu=cpu,sha256=sha,boot=inv["boot_id"]))

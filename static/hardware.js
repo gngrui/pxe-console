@@ -5,7 +5,7 @@ function scanLabel(d, i) {
       { running: "扫描中", failed: "扫描失败", pending: "等待响应" }[
         d.scan_state
       ] ||
-      (!["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2"].includes(i.agent_version)
+      (!["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2", "0.19.0"].includes(i.agent_version)
         ? "旧 Agent"
         : i.issues?.length
           ? "部分缺失"
@@ -60,6 +60,31 @@ function raidInfo(i) {
     issues = [];
   const disks = arr(i.disks?.blockdevices).filter((x) => x.type === "disk");
   for (const [key, res] of Object.entries(i.raid || {})) {
+    if (/^(ssacli|arcconf)$/.test(key)) {
+      let label=key+(key==="arcconf"?" /c1":""),slot="",fields={};
+      const flush=()=>{
+        if (!slot || !Object.keys(fields).length) return;
+        if (fields["device type"] && !/hard drive|disk|ssd/i.test(fields["device type"])) return;
+        const pos=fields["reported location"]||slot;
+        pd.set(label+" "+pos,[label,pos,slot,"",fields.model,fields["serial number"],fields.wwn,
+          fields["firmware revision"]||fields.firmware||fields["firmware version"],
+          fields.size||fields["total size"],fields["interface type"]||fields["transfer speed"],
+          fields["media type"]||fields["ssd"]||fields["drive technology"],fields.status||fields.state,
+          fields["logical sector size"],fields["negotiated link rate"],fields["current temperature (c)"]]);
+      };
+      for (const line of commandText(res).split(/\r?\n/)) {
+        const adapter=line.match(/^\s*(.*Smart Array.*? in Slot \S+)/i);
+        const start=line.match(/^\s*(?:physicaldrive\s+|Device\s*#)(\S+)/i);
+        if(adapter || start || /^\s*(?:logicaldrive|array\s+\S+|unassigned|Enclosure\s+\d+)/i.test(line)){
+          flush(); fields={};slot=start?.[1]||"";
+          if(adapter) label=key+" "+adapter[1];
+        } else if(slot){
+          const kv=line.match(/^\s*([^:]+):\s*(.+)$/);
+          if(kv) fields[kv[1].trim().toLowerCase()]=kv[2].trim();
+        }
+      }
+      flush();continue;
+    }
     let raw;
     try {
       raw = JSON.parse(commandText(res));
@@ -91,7 +116,15 @@ function raidInfo(i) {
           b["Current Personality"],
         ]);
       }
-      for (const [name, list] of Object.entries(r)) {
+      // Some controllers return a separate detail object without a PD LIST.
+      const lists=Object.entries(r);
+      for(const [path,info] of Object.entries(r)){
+        const m=path.match(/^Drive \/c(\d+)(?:\/e(\d+))?\/s(\d+) - Detailed Information$/i);
+        if(!m || String(id)!==m[1] || !info)continue;
+        const loc=(m[2]||"")+":"+m[3];
+        lists.push([path.replace(/ - Detailed Information$/i,""),[{"EID:Slt":loc}]]);
+      }
+      for (const [name, list] of lists) {
         if (!Array.isArray(list)) continue;
         for (const disk of list) {
           if (!disk || typeof disk !== "object") continue;
@@ -113,24 +146,17 @@ function raidInfo(i) {
               ] ||
               r[name + " - Detailed Information"] ||
               {};
-            const a =
-              Object.entries(prop).find(([n]) =>
-                n.endsWith("Device attributes"),
-              )?.[1] || {};
-            pd.set(k, [
-              label,
-              slot,
-              disk.DID,
-              disk.DG,
-              disk.Model,
-              a.SN?.toString().trim() || old[5],
-              a.WWN || old[6],
-              a["Firmware Revision"] || old[7],
-              disk.Size,
-              disk.Intf,
-              disk.Med,
-              disk.State,
-            ]);
+            const a = Object.assign({},...Object.values(prop).filter(v=>v && typeof v==="object" && !Array.isArray(v)),disk);
+            const pick=(...keys)=>keys.map(key=>a[key]).find(v=>v!=null && String(v).trim()!=="");
+            const row=[label,slot,disk.DID,disk.DG,pick("Model","Model Number","Model Number "),
+              String(pick("SN","Serial Number","Serial number")??"").trim(),pick("WWN","WWID"),
+              pick("Firmware Revision","Firmware Version","FW Rev","Firmware revision"),
+              pick("Size","Raw size","Raw Size","Coerced size"),pick("Intf","Interface","Interface Type"),
+              pick("Med","Media Type","Media"),pick("State","Drive State"),pick("SeSz","Logical Sector Size"),
+              pick("Link Speed","Device Speed","Negotiated Link Speed"),pick("Drive Temperature","Temperature"),
+              pick("Media Error Count"),pick("Other Error Count"),pick("Predictive Failure Count"),
+              pick("S.M.A.R.T alert flagged by drive","SMART alert flagged by drive"),pick("Manufacturer Id","Manufacturer")];
+            pd.set(k,row.map((v,n)=>v==null||v===""?old[n]:v));
           }
           if (group != null) {
             const num = String(group).split("/")[1],
@@ -369,7 +395,7 @@ function extraGroups(i) {
       "容量",
       "接口",
       "介质",
-      "状态",
+      "状态","扇区","链路速率","温度","介质错误","其他错误","预测故障","SMART 告警","厂商",
     ],
     r.pd,
   );
@@ -406,7 +432,7 @@ function extraGroups(i) {
       "最大速率",
       "最大宽度",
       "驱动",
-      "模块",
+      "模块","物理槽位","设备名称","候选驱动 / 参考",
     ],
     arr(i.pci_devices).map((p) => [
       p.bdf,
@@ -419,8 +445,12 @@ function extraGroups(i) {
       p.current_link_width,
       p.max_link_speed,
       p.max_link_width,
-      p.driver,
-      p.module,
+      p.driver || "未绑定",
+      p.module,p.slot,
+      (commandText(i.pci||{})||"").split("\n").find(line=>line.startsWith(p.bdf+" ")||
+        (String(p.bdf).startsWith("0000:") && line.startsWith(p.bdf.slice(5)+" ")))?.split(": ").slice(1).join(": "),
+      p.driver || ({"8088:0101":"ngbe · CONFIG_NGBE","8086:1572":"i40e · CONFIG_I40E",
+        "15b3:101b":"mlx5_core · CONFIG_MLX5_CORE"}[canon(p.vendor)+":"+canon(p.device)] || "待核对 PCI ID"),
     ]),
   );
   add(
@@ -486,9 +516,13 @@ function extraGroups(i) {
     ["项目", "说明"],
     issue.length ? issue : [["扫描", "未记录到采集错误"]],
   );
+  const details=arr(i.nic_vendor);
+  add("网卡工具",["PCI 地址","接口","工具","查询状态"],details.map(d=>[d.pci,d.ports,d.tool,d.status]));
+  add("网卡厂商参数",["PCI 地址","工具","参数","值"],details.flatMap(d=>arr(d.fields).map(([key,value])=>[d.pci,d.tool,key,value])));
+  add("网卡查询输出",["PCI 地址","工具","输出"],details.filter(d=>d.text).map(d=>[d.pci,d.tool,d.text]));
   const bios = i.local_bios || {};
   add("本地固件", ["项目","值"], [["启动环境",bios.mode || "未知"],["BIOS 版本",i.bios_version],
-    ["Setup 采集",bios.status || "旧镜像，升级 Agent 后可用"]]);
+    ["工具来源",bios.source],["Setup 采集",bios.status || "旧镜像，升级 Agent 后可用"]]);
   const attrs=bios.attributes||[];
   add("带内采集诊断",["接口","状态"],[
     ["Linux Firmware Attributes",bios.attributes_error|| (attrs.length?attrs.length+" 项":"未提供可读取参数")],

@@ -1,4 +1,45 @@
-# PXE Fleet 0.18.1
+# PXE Fleet 0.19.5 · 双栏配置编辑器
+
+在内核编译页选择基准后可展开 CodeMirror 编辑配置。Ctrl+F 查找替换，Ctrl+G 跳行。只升级编辑器无需重新编译。
+
+# PXE Fleet 0.19.3 · 自定义内核与启动驱动
+
+等待队列清空后在管理机运行 `sudo bash upgrade-split.sh`，刷新浏览器。升级保留原镜像和启动分配，取消冻结与派生操作。
+
+1. 在 amd64 内核编译页选择源码快照和基准配置。默认启用网迅 ngbe、txgbe 和 Mellanox mlx4、mlx5 以太网，保留已有内建选项。灵达仅在选定源码的 SCSI Makefile 可识别 ps3stor 构建选项时自动启用，包内不含厂商驱动源码。
+2. 可编辑完整 .config，恢复基准也会撤销自动预设。提交前检查差异，提交后从编译记录查看基准、提交和最终配置。使用增量编译即可。没有编译的驱动须先重新编译。
+3. 从成功记录进入构建镜像，使用新版本号。默认提前加载列出的模块，取消勾选仍包含在 initramfs 中，允许按需加载。内建项随内核生效。直接选择 Debian 内核不应用自定义配置。
+4. 查看构建日志和镜像驱动检查结果。先分配给测试机，启动后用 `lspci -nnk` 核实设备绑定，确认后再更换默认镜像。
+
+## 0.19.2 · 精简升级
+
+从 v0.19.1 分支维护，保留原内核构建逻辑和 0.19.0 Agent。等待编译及任务结束，运行 `sudo bash upgrade-split.sh`。如从 0.20.x 切回，本次保留已有数据库和镜像，停用硬件与兼容性栏目。新构建不再自动加入 0.20.3 启动诊断。旧诊断镜像的专用上报接口不在此分支。
+
+- 硬件详情 → RAID。按工具、控制器和机箱槽位合并 StorCLI / PERCCLI JSON。支持常见英文 SSA CLI 和 ARCCONF 文本。旧 Agent 上报被截断时可能无法显示。物理盘由控制器管理，不按 /dev/sdX 猜测槽位。
+- PCIe / 驱动。显示物理槽位、lspci 设备名、绑定状态，给少量已知 ID 提示候选模块，不自动装载。
+- 镜像管理 → 软件包 / 驱动。检查常见模块所在位置和镜像实际安装的工具。模块存在不能证明已绑定，也无法仅凭包名确认硬件。
+- 升级包不含大型厂商 DEB。使用已解压的旧完整包，Windows PowerShell 在新版 pxe-console 文件夹执行：
+  `.\Upload-PXE-Tools.cmd "D:\PXE-Fleet-v0.19.1\pxe-console\packages" geng@192.168.253.10 amd64`
+  只上传指定架构。需要系统自带的 tar、PowerShell、SSH 和 SCP。虚拟机须先升级到本版。工具会校验传输哈希和 DEB 架构，保留同名已装包，导入 /opt/pxe-console/packages/<arch>/，不执行 DEB。仅使用可信软件包。若需更换同名包请在软件包管理中处理。新增工具后重新构建 Live 镜像才对 Client 生效。
+
+## 历史版本 0.19.0
+
+## 本地 DEB 与硬件采集
+
+在现有三网卡管理机上，等待构建和任务队列清空，在解压后的 pxe-console 目录执行 `sudo bash upgrade-split.sh`。已有 0.18.x 分离配置时会直接调用离线升级脚本。安装将检查 packages/SHA256SUMS，保留管理机同名 DEB。如存在旧版或上传的同名包，先在软件包管理中核对版本并处理重复项。
+
+在「软件包管理」检查本地 DEB。完整构建新镜像，确认选中适用的工具。将镜像分发给测试机后重新 PXE 启动。只有替换内核的增量构建不会更新 Agent 或工具。先在一台服务器查看硬件详情中的 Agent 版本和以下页面。
+
+| 本地包 | 架构 | 采集与查看位置 |
+|---|---|---|
+| pxe-scelnx | amd64 | Agent 首次完整扫描运行 SCELNX_64 /o /s，解析过滤后的 Setup 选项并在进程中缓存，查看 BIOS / BMC。包版本 1.0 是本地封装版本。 |
+| pxe-wxtool | amd64、arm64 | 网迅 8088 网络类 PCI 物理功能，wxtool --show -s BDF -i，查看网卡页的参数、输出和状态。 |
+| mft | amd64、arm64 SBSA | Mellanox 15b3 网络类 PCI 物理功能，flint -d BDF query 和 mlxlink -d BDF --show_module，查看网卡页的固件、PSID、链路及模块信息。 |
+
+网卡按 PCI 功能采集，跳过识别到的 VF。PCI 功能与实际物理端口不一定一一对应。单项最多 12 秒，网卡总预算 60 秒，最多 64 条查询。工具缺失、驱动限制、无光模块或平台不兼容时，保留可用数据和诊断。未安装或未检测到厂商网卡时仍保留原 ethtool 采集。网卡信息随完整扫描更新，SCELNX 可通过文件库原有手动操作覆盖缓存。BIOS 导出最多 45 秒，临时文件在解析后删除。没有添加厂商内核模块，不执行固件写入、配置修改、端口重置或 mst start。工具自身具有写入功能，镜像仅供可信实验网使用。
+
+NVIDIA MFT 4.38.0-134 由 NVIDIA DOCA Debian 13 仓库下载，架构目录 x86_64、arm64-sbsa，原包 SHA256 已与 Packages 索引核对。详见 https://linux.mellanox.com/public/repo/doca/latest/debian13/ 。遵守厂商许可，附件和二进制仅随本次私有 ZIP 提供，Git 不跟踪 packages/。如需从源码重新准备这三种工具，在源码根目录运行 `python3 package-collectors.py /path/SCELNX_64 /path/wxtool-4.0.0.zip`。若上游 latest 已切换，可提供第三个目录参数，内含已固定版本的 x86_64.deb 和 arm64-sbsa.deb。StorCLI 沿用既有本地包。
+
 
 ## 0.18.1 三网卡部署（从 0.17.5 或 0.18.0 升级）
 
@@ -39,12 +80,12 @@ sudo bash upgrade-split.sh
 等待任务队列清空。使用 geng 上传 ZIP，再以普通用户解压并通过绝对路径运行。脚本会备份程序和数据库，重启服务将断开网页终端。
 
 ```powershell
-scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.18.1.zip" geng@192.168.254.10:/home/geng/
+scp "C:\Users\gengrui\Downloads\PXE-Fleet-v0.19.0.zip" geng@192.168.254.10:/home/geng/
 ```
 
 ```bash
-unzip -o /home/geng/PXE-Fleet-v0.18.1.zip -d /home/geng/PXE-Fleet-v0.18.1
-sudo bash /home/geng/PXE-Fleet-v0.18.1/pxe-console/upgrade-offline.sh
+unzip -o /home/geng/PXE-Fleet-v0.19.0.zip -d /home/geng/PXE-Fleet-v0.19.0
+sudo bash /home/geng/PXE-Fleet-v0.19.0/pxe-console/upgrade-offline.sh
 ```
 
 按 Ctrl+F5 直接进入管理端。旧 Agent 下次签到会收到关闭 Redfish 的策略，已启动的旧扫描可能仍会完成。已有 BMC 配置保留，旧脚本不自动下发。新版镜像不启动内部管理网卡服务。IPMI 保留 mc info、fru print、lan print 和 sensor list。
@@ -87,7 +128,7 @@ ssh -N -L 127.0.0.1:8088:192.168.254.10:8088 geng@192.168.254.10
 以下操作会启用 NFS 服务，仅在隔离测试网络执行。示例网段按现场修改，建议优先限为单台测试机的 /32。NFS 数据不使用 Agent TLS，需限制服务网卡与防火墙。只向测试机开放 NFSv4 TCP 2049，检查已有 NFS 导出及其他 RPC 服务。脚本会写入 /etc/exports.d/pxe-fleet.exports，重载共享。incoming 允许指定网段写入，vault 只读。
 
 ```bash
-cd /home/geng/PXE-Fleet-v0.18.1/pxe-console
+cd /home/geng/PXE-Fleet-v0.19.0/pxe-console
 sudo apt-get update
 sudo apt-get install -y nfs-kernel-server
 sudo bash setup-imaging.sh 192.168.254.0/24
@@ -104,7 +145,7 @@ sudo bash setup-imaging.sh 192.168.254.0/24
 
 完整构建新镜像并重新 PXE 启动以更新 Agent。旧基础镜像增量构建只替换内核。服务启动不再依赖 network-online.target 或 SSH 就绪，登记成功后才启动完整采集，网络未通每秒重试。实际时延还取决于 DHCP、TLS 和启动顺序。
 
-保留 efibootmgr 和 Linux Firmware Attributes。厂商工具不再写入镜像。把可信且适配目标主板的 SCELNX 单文件 ELF 上传到文件库 tools/BIOS，文件名以 SCELNX 或 AMISCE 开头。点击「采集 BIOS」选择一台 v0.17.2 在线设备。Agent 核验架构及 SHA256 后临时执行 /o /s 导出，清理临时文件并触发完整扫描。到执行记录查看结果，待扫描完成后刷新硬件详情。仅保留过滤后的选项，重启后需重新采集。未提供厂商程序或专用驱动。
+保留 efibootmgr 和 Linux Firmware Attributes。除内置采集外，还可手动采集。把可信且适配目标主板的 SCELNX 单文件 ELF 上传到文件库 tools/BIOS，文件名以 SCELNX 或 AMISCE 开头。点击「采集 BIOS」选择一台 v0.17.2 或 v0.19.0 在线设备。Agent 核验架构及 SHA256 后临时执行 /o /s 导出，清理临时文件并触发完整扫描。到执行记录查看结果，待扫描完成后刷新硬件详情。仅保留过滤后的选项，重启后需重新采集。未提供专用驱动。
 
 
 ## STREAM 5.10 内存带宽
@@ -324,3 +365,7 @@ install.sh 和 upgrade.sh 均自动复制对应包至 /opt/pxe-console/packages/
 
 ## 源码版本管理
 本仓库为历史发行源码快照复原。第三方 DEB 独立管理，未跟踪 packages/；需从现有 v0.3.2 安装目录或原发行 ZIP 恢复。详细 PXE 配置、部署与 Git 维护见 [运维文档](docs/operations.md)。
+
+### 0.19.1 网迅 WX1860A2 启动测试
+
+在内核编译页面用带有 drivers/net/ethernet/wangxun/ngbe 的 Linux 6.12 源码重新编译 amd64 内核。构建程序启用 CONFIG_NGBE=m。选择此次生成的自定义内核构建新 Live 镜像。构建时核实 ngbe 的 PCI 别名 8088:0101、版本和 initramfs 中的 ngbe、libwx，缺少时停止。若原始内核已将 libwx 内建，允许省略对应模块。默认 Debian 内核和已发布镜像不受此次编译选项影响。先用单台机器试启动并保留原镜像。Agent 沿用 0.19.0。

@@ -26,20 +26,6 @@ case "$ARCH" in amd64) WEB=x86_64;; arm64) WEB=arm64;; *) exit 2;; esac
 WORK=$(mktemp -d "$BUILD_ROOT/build-${ARCH}-${VERSION}-XXXXXX")
 cd "$WORK"
 echo "$WORK" > "$DEB_DIR/work.path"
-PARENT=${6:-}
-if [[ -n "$PARENT" ]]; then
-    echo '[1/4] 解压冻结基础镜像'
-    mkdir -p config/{packages.chroot,package-lists,includes.chroot/etc,hooks/live}
-    unsquashfs -no-progress -processors 2 -d chroot "$PARENT/filesystem.squashfs"
-    prepare_custom_kernel
-    cp "$KDIR/image.deb" chroot/tmp/pxe-kernel.deb
-    echo "$VERSION" >chroot/etc/pxe-image-version
-    echo "$KREL" >chroot/etc/pxe-kernel-release
-    echo '[2/4] 离线替换内核及模块'
-    unshare --mount --net --fork --pid bash "$BASE/derive.sh" "$KREL"
-    echo '[3/4] 检查 initramfs 并压缩'
-    pack_kernel
-else
 QEMU=()
 if [[ "$ARCH" == arm64 && "$(uname -m)" != aarch64 ]]; then
  QEMU=(--bootstrap-qemu-arch arm64 --bootstrap-qemu-static /usr/bin/qemu-aarch64-static)
@@ -62,9 +48,6 @@ mkdir -p config/package-lists config/includes.chroot/{etc/modules-load.d,etc/sys
 tr ' ' '\n' < "$APT_BASE" > config/package-lists/custom.list.chroot
 cat "$PKGFILE" >> config/package-lists/custom.list.chroot
 # Only install trusted vendor DEBs supplied for the target architecture.
-if [[ ${7:-} == base ]]; then
-    printf '\ninitramfs-tools\nlive-boot-initramfs-tools\nkmod\nbusybox\n' >>config/package-lists/custom.list.chroot
-fi
 mkdir -p config/packages.chroot
 : > local-packages.txt
 shopt -s nullglob
@@ -155,7 +138,6 @@ if [[ -n "$KDIR" ]]; then
 else
     lb build
 fi
-fi
 echo '[4/4] 验证发布文件'
 test -f chroot/etc/pxe-agent.json
 grep -q '^user:' chroot/etc/passwd
@@ -167,12 +149,6 @@ done
 unsquashfs -cat binary/live/filesystem.squashfs etc/ssh/sshd_config.d/00-pxe.conf | grep -qx 'PasswordAuthentication yes'
 unsquashfs -cat binary/live/filesystem.squashfs etc/pxe-image-version | grep -Fxq "$VERSION"
 test -f binary/live/filesystem.squashfs
-if [[ ${7:-} == base ]]; then
-    unsquashfs -l binary/live/filesystem.squashfs >base-files.txt
-    for f in sbin/mkinitramfs sbin/depmod var/lib/dpkg/status; do
-        grep -Fq "/$f" base-files.txt || { echo "缺少派生依赖 $f"; exit 1; }
-    done
-fi
 DEST="$WEBROOT/live/$WEB/versions/$VERSION"
 mkdir -p "$(dirname "$DEST")"
 chmod 755 "$WEBROOT/live/$WEB" "$(dirname "$DEST")"
@@ -189,18 +165,13 @@ else
 fi
 cp binary/live/filesystem.squashfs "$STAGE/"
 python3 "$BASE/package_manifest.py" "$STAGE/filesystem.squashfs" "$APT_BASE" "$PKGFILE" local-packages.txt "$ARCH" "$DEB_DIR/local.json" > "$STAGE/packages.json"
-if [[ -n "$PARENT" ]]; then
-    python3 "$BASE/fleet_ops.py" "$PARENT/packages.json" "$STAGE/packages.json"
-fi
 unsquashfs -l "$STAGE/filesystem.squashfs" > image-files.txt
 if grep -Eq '^storcli(64)?$' local-packages.txt; then grep -Eq '/usr/local/bin/(storcli64|storcli)$' image-files.txt; fi
 if grep -qx storcli2 local-packages.txt; then grep -q '/usr/local/bin/storcli2$' image-files.txt; fi
 grep -q '/usr/bin/python3$' image-files.txt
 grep -q '/usr/local/sbin/pxe-agent$' image-files.txt
-if [[ -z "$PARENT" ]]; then
     grep -q '/usr/local/sbin/redfish.py$' image-files.txt
     grep -q '/etc/pxe-fleet.crt$' image-files.txt
-fi
 (cd "$STAGE"; sha256sum vmlinuz initrd.img filesystem.squashfs > SHA256SUMS)
 chmod -R a+rX "$STAGE"
 mv -T "$STAGE" "$DEST"

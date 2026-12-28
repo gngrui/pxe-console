@@ -43,7 +43,7 @@ def compile_tree(work, job, stream):
     marker.write_text(job["commit"])
     # Keep object timestamps; only rewrite the config when input options change.
     config = out / ".config"
-    seed = work / "seed"
+    seed = work / "seed-0193"
     if (
         job["clean"]
         or not seed.exists()
@@ -134,6 +134,20 @@ def compile_tree(work, job, stream):
     ]:
         if not any("CONFIG_" + symbol + "=" + opt in lines for opt in ("y", "m")):
             raise ValueError("所选配置缺少 CONFIG_" + symbol)
+    requested = {x for x in job["config"].splitlines() if x.startswith("CONFIG_") and x.endswith(("=m","=y"))}
+    for line in sorted(requested - lines):
+        print("配置未按请求生效，请检查依赖或源码版本", line, flush=True)
+    raid = job.get("raid")
+    if not raid:
+        print("警告：未识别灵达 ps3stor 的源码构建选项，本次无法自动启用", flush=True)
+    for sym in ("NGBE","TXGBE","MLX4_CORE","MLX4_EN","MLX5_CORE","MLX5_CORE_EN",raid):
+        if not sym:
+            continue
+        key = "CONFIG_" + sym + "="
+        active = next((s for s in lines if s.startswith(key)), "")
+        if any(s.startswith(key) for s in requested) and active not in (key+"m",key+"y"):
+            raise ValueError(key+"未生效，请检查源码和配置依赖")
+        print(active or key+"n",flush=True)
     print("内核版本", release, flush=True)
     run(*make, "-j" + str(job["jobs"]), "bzImage", "modules")
     run(

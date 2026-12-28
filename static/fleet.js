@@ -1,15 +1,4 @@
 const fleet = (op, data = {}) => api("fleet", { op, ...data });
-const bases = () =>
-  state.images.filter(
-    (i) => i.kind === "base" && i.status === "ready" && i.digest,
-  );
-const baseOptions = () =>
-  bases()
-    .map(
-      (i) =>
-        `<option value="${esc(i.version)}">${esc(i.version)} · ${i.digest.slice(0, 10)}</option>`,
-    )
-    .join("");
 function ageScan(i) {
   if (!i.scan_received) return "待完整扫描";
   let t = Math.max(
@@ -61,97 +50,8 @@ function assignment() {
   $("save").onclick = () =>
     action("fleet", { op: "bind", ids, version: $("routeVer").value });
 }
-const folded = new Set();
-function lineage() {
-  const tree = state.images
-    .filter((i) => !i.parent)
-    .map((i) => ({ ...i, children: [] }));
-  for (const i of state.images.filter((i) => i.parent)) {
-    let p = tree.find((x) => x.version === i.parent && x.arch === i.arch);
-    if (!p) {
-      p = {
-        version: i.parent,
-        arch: i.arch,
-        children: [],
-        status: "来源已删除",
-      };
-      tree.push(p);
-    }
-    p.children.push(i);
-  }
-  const node = (i, children) => {
-    const id = i.arch + "/" + i.version,
-      count = children?.length || 0;
-    const kind =
-      i.kind === "base"
-        ? "冻结基础"
-        : i.parent
-          ? "派生"
-          : i.kernel_id
-            ? "自编内核"
-            : "独立镜像";
-    const ready = i.status === "ready";
-    const label =
-      {
-        ready: "就绪",
-        queued: "排队",
-        building: "构建中",
-        failed: "失败",
-        blocked: "依赖失败",
-        canceled: "已取消",
-        interrupted: "已中断",
-      }[i.status] || i.status;
-    return `<div class="branch">
-      ${count ? `<button class="expander" aria-label="切换子版本" aria-expanded="${!folded.has(id)}" data-fold="${esc(id)}">${folded.has(id) ? "▸" : "▾"}</button>` : '<span class="leaf">◇</span>'}
-      <div><b>${esc(i.version)}</b><small>${kind} · ${esc(i.arch)} · ${i.kernel_id ? "K" + i.kernel_id : i.kind === "base" ? "Debian 官方内核" : "默认 / 外部"}${count ? " · " + count + " 个派生版本" : ""}</small></div>
-      <span class="pill ${ready ? "good" : ""}">${esc(label)}</span>
-      <div>${bases().some((x) => x.id === i.id) ? `<button data-derive="${i.id}">派生</button> ` : ""}${i.id ? `<button data-inspect="${i.id}">属性</button>` : ""}</div></div>`;
-  };
-  const html =
-    '<div class="panel family"><div class="toolbar"><strong>镜像谱系</strong>　' +
-    tree.length +
-    " 个来源 · " +
-    state.images.filter((i) => i.parent).length +
-    " 个派生版本</div>" +
-    (tree
-      .map(
-        (p) =>
-          "<section>" +
-          node(p, p.children) +
-          (folded.has(p.arch + "/" + p.version)
-            ? ""
-            : p.children
-                .map((x) => '<div class="child">' + node(x) + "</div>")
-                .join("")) +
-          "</section>",
-      )
-      .join("") || "<p>尚无镜像</p>") +
-    (bases().length
-      ? ""
-      : "<p>暂无可派生的基础镜像。请在「镜像管理 → 构建版本」选择「冻结基础镜像」。已有独立镜像保持不变。</p>") +
-    "</div>";
-  if (
-    $("content").querySelector(".family")?.dataset.key !==
-    JSON.stringify([state.images, [...folded]])
-  ) {
-    $("content").innerHTML = html;
-    $("content").firstChild.dataset.key = JSON.stringify([
-      state.images,
-      [...folded],
-    ]);
-    document.querySelectorAll("[data-fold]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          const k = b.dataset.fold;
-          folded.has(k) ? folded.delete(k) : folded.add(k);
-          lineage();
-        }),
-    );
-  }
-}
 async function monitor(name) {
   const el = $("content");
-  if (name === "tree") return lineage();
   if (el.dataset.monitor !== name || !el.querySelector(".fleetview"))
     el.innerHTML = '<div class="panel fleetview">正在读取…</div>';
   el.dataset.monitor = name;
@@ -250,18 +150,5 @@ document.addEventListener(
         kind: a.withdraw.startsWith("K") ? "kernel" : "image",
         id: +a.withdraw.slice(1),
       });
-    if (!(a.derive || a.inspect || a.unlock) || !Array.isArray(state.images))
-      return;
-    const i = state.images.find(
-      (x) => x.id === +(a.derive || a.inspect || a.unlock),
-    );
-    if (!i) return;
-    if (a.derive) return image(false, 0, i.version);
-    if (a.unlock && confirm("解除冻结后不能再作为派生基础，已有派生版本保留。"))
-      return action("fleet", { op: "unlock", id: i.id });
-    if (a.inspect)
-      modal(
-        `<h2>${esc(i.version)}</h2><p>来源　${esc(i.parent || "独立镜像")}</p><p>内核　${i.kernel_id ? "K" + i.kernel_id : "默认 / 外部"}</p><p>文件系统与清单指纹</p><pre>${esc(i.digest || "未记录")}</pre>${i.kind === "base" ? `<button data-unlock="${i.id}">解除冻结</button>` : ""}`,
-      );
   }),
 );

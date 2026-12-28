@@ -159,38 +159,21 @@ def boot(a, q=None):
     return f"#!ipxe\nkernel {path}/vmlinuz initrd=initrd.img boot=live components ip=dhcp fetch={path}/filesystem.squashfs\ninitrd {path}/initrd.img\nboot\n"
 
 
-def reserve(c, b, dependency=None):
+def reserve(c, b):
     a = b["arch"]
     archdir(a)
     version = b.get("version", "")
-    if dependency and isinstance(version, str) and not version.strip():
-        version = f"kernel-K{dependency}"
-    v = slug(version, "派生镜像版本" if dependency else "镜像版本")
+    if b.get("parent") or b.get("base"):
+        raise ValueError("仅支持独立构建，请刷新页面")
+    v=slug(version)
     if DEMO:
         raise ValueError("演示模式不构建镜像")
     if c.execute(
         "SELECT 1 FROM images WHERE arch=? AND version=?", (a, v)
     ).fetchone() or ready(a, v):
         raise ValueError(f"镜像版本 {v} 已存在，请更换镜像版本")
-    parent = b.get("parent")
-    kid = dependency or int(b.get("kernel_id") or 0) or None
-    if not dependency:
-        builder.artifact(c, kid, a)
-    kind = "full"
-    if dependency and not parent:
-        raise ValueError("联动构建需要基础镜像")
-    if parent:
-        row = c.execute(
-            "SELECT * FROM images WHERE arch=? AND version=? AND status='ready' AND kind='base'",
-            (a, slug(parent, "基础镜像版本")),
-        ).fetchone()
-        if not row or not row["digest"] or not kid or a != "amd64":
-            raise ValueError("需要冻结基础镜像及自编内核")
-        kind = "derived"
-    elif b.get("base"):
-        if kid or a != "amd64":
-            raise ValueError("基础镜像仅支持 amd64 官方内核")
-        kind = "base"
+    kid = int(b.get("kernel_id") or 0) or None
+    builder.artifact(c, kid, a)
     targets = b.get("targets", [])
     if (
         not isinstance(targets, list)
@@ -198,8 +181,6 @@ def reserve(c, b, dependency=None):
         or (targets and b.get("activate"))
     ):
         raise ValueError("分发范围冲突")
-    if c.execute("SELECT 1 FROM images WHERE parent=? AND arch=?", (v, a)).fetchone():
-        raise ValueError("此名称属于已归档的基础镜像，请使用新名称")
     i = (
         max(
             [c.execute("SELECT coalesce(max(id),0) FROM images").fetchone()[0]]
@@ -212,21 +193,19 @@ def reserve(c, b, dependency=None):
         + 1
     )
     p = DATA / ("inputs-" + secrets.token_hex(10))
-    if parent:
-        p.mkdir(mode=0o700)
-        packages = row["packages"]
-        (p / "apt.txt").write_text("")
-    else:
-        packages = catalog.freeze(a, b, p)
+    policy = compiler.boot_policy(builder.folder(kid), b.get("force_modules")) if kid else ""
+    packages = catalog.freeze(a, b, p)
+    if kid:
+        (p/"boot-policy").write_text(policy)
     (p / "route.json").write_text(json.dumps([bool(b.get("activate")), targets]))
     c.execute(
         "INSERT INTO images(id,arch,version,status,packages,created,kernel_id,parent,kind,inputs) VALUES(?,?,?,'queued',?,?,?,?,?,?)",
-        (i, a, v, packages, time.time(), kid, parent or None, kind, p.name),
+        (i, a, v, packages, time.time(), kid, None, "full", p.name),
     )
     return i
 
 
-builder.reserve = reserve
+
 
 
 def schedule():
@@ -287,16 +266,10 @@ def build(row):
             raise ValueError("可用空间不足 2 GiB")
         with db() as c:
             custom = builder.artifact(c, row["kernel_id"], a)
-        parent = kdir = ""
+        kdir = ""
         with logpath.open("w") as log:
-            if row["parent"]:
-                parent = root / slug(row["parent"])
-                digest = query(
-                    "SELECT digest FROM images WHERE arch=? AND version=?",
-                    (a, row["parent"]),
-                )[0]["digest"]
-                if ops.fingerprint(parent) != digest:
-                    raise ValueError("基础镜像校验失败")
+            if row["parent"] or row["kind"] in ("derived","base"):
+                raise ValueError("旧版构建任务已停用，请重新完整构建")
             if custom:
                 kdir = builder.folder(custom["id"])
                 if compiler.sha(kdir / "image.deb") != custom["checksum"]:
@@ -317,8 +290,6 @@ def build(row):
                     str(p / "apt.txt"),
                     str(p),
                     str(kdir),
-                    str(parent),
-                    row["kind"],
                 ],
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -542,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
                         if op == "scan":
                             if row["status"] != "在线" or json.loads(
                                 r["inventory"]
-                            ).get("agent_version") not in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2"):
+                            ).get("agent_version") not in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2", "0.19.0"):
                                 raise ValueError(
                                     row["ip"] + " 需要在线的 v0.9 或更新 Agent"
                                 )
@@ -649,6 +620,13 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT id, name, revision, status FROM kernels ORDER BY id DESC"
                     )
                 return self.send(result)
+            if path == "/api/image-support" and not post:
+                import image_support
+                a,v=q["arch"][0],slug(q["version"][0])
+                found=query("SELECT kernel_id FROM images WHERE status='ready' AND arch=? AND version=?",(a,v))
+                if not found or not ready(a,v):
+                    raise ValueError("镜像未就绪")
+                return self.send(image_support.inspect(WEB/"live"/archdir(a)/"versions"/v,bool(found[0]["kernel_id"])))
             if path == "/api/image-packages" and not post:
                 a = q["arch"][0]
                 v = slug(q["version"][0])
@@ -707,11 +685,6 @@ class Handler(BaseHTTPRequestHandler):
                         if DEMO or compiler.busy(c):
                             raise ValueError("不可清理")
                         ops.cleanup(ops.WORK / slug(b["name"], "工作目录名称"))
-                    elif op == "unlock":
-                        c.execute(
-                            "UPDATE images SET kind='full' WHERE id=? AND kind='base' AND NOT EXISTS(SELECT 1 FROM images x WHERE x.parent=images.version AND x.status IN ('queued','building'))",
-                            (int(b["id"]),),
-                        )
                     else:
                         raise ValueError("未知操作")
                 return self.send({"ok": True})
@@ -767,8 +740,6 @@ class Handler(BaseHTTPRequestHandler):
                         ).fetchone()
                         if not row:
                             raise ValueError("镜像不存在")
-                        if row["kind"] == "base" and row["status"] == "ready":
-                            raise ValueError("请先解除基础镜像锁定")
                         if c.execute(
                             "SELECT 1 FROM bindings WHERE arch=? AND version=?", (a, v)
                         ).fetchone():
@@ -1127,7 +1098,7 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT ticket FROM scans WHERE device=?", (d,)
                     ).fetchone()
                     ticket = oldscan[0] if oldscan else ""
-                    if inv.get("agent_version") in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2"):
+                    if inv.get("agent_version") in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2", "0.19.0"):
                         if ticket == b.get("scan_ack"):
                             ticket = ""
                         state = b.get("scan_state")

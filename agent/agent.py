@@ -45,7 +45,7 @@ def extended():
         return p.resolve().name if p.is_symlink() else ""
 
     data = {
-        "agent_version": "0.17.2",
+        "agent_version": "0.19.0",
         "release": os.uname().release,
         "pci_devices": [],
         "modules": [],
@@ -213,6 +213,79 @@ def os_settings():
     return rows
 
 VENDOR_RESULT={}
+SCELNX = Path("/usr/sbin/SCELNX_64")
+BIOS_LOCK = threading.Lock()
+
+
+def export_setup(tool, result):
+    with BIOS_LOCK, tempfile.TemporaryDirectory() as folder:
+        file = Path(folder)/"setup.txt"
+        proc = subprocess.run([str(tool),"/o","/s",str(file)], cwd=folder,timeout=45,
+            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        result["rc"]=proc.returncode
+        if proc.returncode or not file.is_file() or file.is_symlink() or file.stat().st_size>32*1024**2:
+            raise ValueError("SCELNX 导出失败，检查驱动与平台支持，rc="+str(proc.returncode))
+        data=file.read_bytes()
+        encoding="utf-16" if data[:2] in (b"\xff\xfe",b"\xfe\xff") else "utf-8-sig"
+        result["values"]=setup_values(data.decode(encoding,errors="replace"))
+        if not result["values"]:
+            raise ValueError("未解析到 Setup 参数")
+        result["status"]="SCELNX 已解析 %d 项"%len(result["values"])
+
+
+def bundled_bios():
+    import hashlib
+    result={"vendor_time":time.time(),"values":{},"source":"pxe-scelnx"}
+    try:
+        if os.uname().machine != 'x86_64' or not SCELNX.is_file():
+            raise ValueError("当前架构或镜像未提供 SCELNX")
+        result["vendor_sha256"]=hashlib.sha256(SCELNX.read_bytes()).hexdigest()
+        export_setup(SCELNX,result)
+    except Exception as e:
+        result["status"]=str(e)[:240]
+    return result
+
+
+def nic_details(root=Path('/sys/bus/pci/devices')):
+    commands={
+        '0x8088': [('wxtool', '/usr/sbin/wxtool', ['--show','-s','{}','-i'])],
+        '0x15b3': [('flint','/usr/bin/flint',['-d','{}','query']),
+                   ('mlxlink','/usr/bin/mlxlink',['-d','{}','--show_module'])]}
+    records=[]
+    deadline=time.monotonic()+60
+    for dev in sorted(root.iterdir()):
+        vendor=read(dev/'vendor').lower()
+        if vendor not in commands or not read(dev/'class').startswith('0x02') or (dev/'physfn').exists():
+            continue
+        if not re.fullmatch(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]',dev.name):
+            continue
+        names=', '.join(sorted(p.name for p in (dev/'net').glob('*')))
+        for name,path,args in commands[vendor]:
+            row=dict(pci=dev.name,ports=names,tool=name,fields=[],vendor=vendor)
+            if len(records)>=64:
+                return records+[dict(tool="PCI",status="超过 64 项，已截断")]
+            records.append(row)
+            left=deadline-time.monotonic()
+            if left<1:
+                row['status']='跳过 · 已达 60 秒总时限'
+                continue
+            if not os.access(path,os.X_OK):
+                row['status']='未安装或不可执行'
+                continue
+            reply=run([path]+[x.format(dev.name) for x in args],min(12,left))
+            text=re.sub(r'\x1b\[[0-9;]*[a-zA-Z]','',reply['text'])
+            lines=[line.strip()[:500] for line in text.splitlines()
+                   if line.strip() and not re.search(r'password|secret|credential|token|private.key',line,re.I)]
+            row.update(rc=reply['rc'],text='\n'.join(lines)[:8192])
+            row['status']=('成功' if lines else '无输出') if not reply['rc'] else '失败 rc=%s · %s'%(reply['rc'], ' '.join(lines[-2:])[:220])
+            if not reply['rc']:
+                for line in lines:
+                    match=re.match(r'^([^:=]{1,80}?)\s*[:=]\s*(.+)$',line)
+                    if match and len(row['fields'])<80:
+                        row['fields'].append([match[1].strip(),match[2][:200]])
+    return records
+
+
 
 def vendor_scan(spec):
     import hashlib
@@ -235,17 +308,8 @@ def vendor_scan(spec):
             tool=Path(folder)/"SCELNX"
             tool.write_bytes(binary)
             tool.chmod(0o700)
-            file=Path(folder)/"setup.txt"
-            proc=subprocess.run([str(tool),"/o","/s",str(file)],cwd=folder,timeout=45,
-                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-            result["rc"]=proc.returncode
-            if proc.returncode or not file.is_file() or file.is_symlink() or file.stat().st_size>32*1024**2:
-                raise ValueError("SCELNX 导出失败或文件异常，检查依赖、驱动和平台兼容性，rc="+str(proc.returncode))
-            data=file.read_bytes()
-            encoding="utf-16" if data[:2] in (b"\xff\xfe",b"\xfe\xff") else "utf-8-sig"
-            result["values"]=setup_values(data.decode(encoding,errors="replace"))
-            if not result["values"]: raise ValueError("工具已执行，没有可解析的 Setup 参数")
-            result["status"]="SCELNX 已解析 %d 项"%len(result["values"])
+            result["source"]="文件库"
+            export_setup(tool,result)
     except Exception as e:
         result["status"]=str(e)[:240] if type(e) is ValueError else "采集失败 · "+type(e).__name__
     return result
@@ -260,6 +324,11 @@ def local_bios():
         result=run(["efibootmgr"],6)
         if not result["rc"]: info["boot"]=result["text"][:12000]
         else: info["efi_error"]="efibootmgr rc="+str(result["rc"])
+    global VENDOR_RESULT
+    if not VENDOR_RESULT:
+        auto=bundled_bios()
+        if not VENDOR_RESULT:
+            VENDOR_RESULT=auto
     info.update(VENDOR_RESULT)
     return info
 
@@ -336,6 +405,10 @@ def collect():
             )
             raid[tool + "_virtual"] = run([tool, "/call/vall", "show", "all", "J"], 90)
     bios = local_bios()
+    try:
+        nic_vendor=nic_details()
+    except Exception as e:
+        nic_vendor=[dict(tool="PCI",status=str(e)[:200])]
     return {
         **extended(),
         "serial": read(dmi + "product_serial"),
@@ -356,6 +429,7 @@ def collect():
         "dmi": run(["dmidecode", "-t", "0", "-t", "1", "-t", "2"]),
         "pci": run(["lspci", "-nnk"]),
         "network": net,
+        "nic_vendor": nic_vendor,
         "addresses": parsed(["ip", "-j", "address"]),
         "disks": disks,
         "smart": smart,
@@ -395,7 +469,7 @@ def main():
     CFG["url"] = "https://" + urllib.parse.urlsplit(CFG["url"]).hostname + ":8088"
     inventory = {
         "ssh_host_key": read("/etc/ssh/ssh_host_ed25519_key.pub"),
-        "agent_version": "0.17.2",
+        "agent_version": "0.19.0",
         "serial": read(dmi + "product_serial"),
         "uuid": read(dmi + "product_uuid"),
         "boot_id": read("/proc/sys/kernel/random/boot_id"),
