@@ -1,5 +1,5 @@
 #!/bin/bash
-# v0.18.1: existing Debian installation, no changes to NICs, DHCP or images.
+# v0.19.5: existing Debian installation, no changes to NICs, DHCP or images.
 set -euo pipefail
 cd "$(dirname "$0")"
 [[ $EUID == 0 ]] || { echo "Run with sudo"; exit 1; }

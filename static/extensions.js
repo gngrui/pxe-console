@@ -159,7 +159,7 @@ async function catalogPage(root) {
   });
   await draw();
 }
-async function image(importing, chosen = 0, parent = "") {
+async function image(importing, chosen = 0) {
   let cfg, kernels;
   try {
     if (!importing)
@@ -178,7 +178,7 @@ async function image(importing, chosen = 0, parent = "") {
       ' 版本号 <input id="ver" placeholder="例如 v0.6"></div>' +
       (importing
         ? "<p>请先将三件套放在对应架构的 versions/版本号/ 目录。</p>"
-        : '<label>构建方式</label><select id="method"><option value="full">完整构建</option><option value="base">冻结基础镜像 · Debian 官方内核</option><option value="derived">增量构建 · 继承基础镜像</option></select><select id="parent" hidden></select><label>内核版本</label><select id="kversion"></select><div id="packageBlock"><h3>可选工具组</h3><div class="choices" id="toolGroups"></div><div class="toolbar" id="toolSummary"></div><div id="choices"></div><label>本次追加 APT 包（空格或换行分隔）</label><textarea id="packages" placeholder="fio htop sysstat"></textarea></div>' +
+        : '<label>内核版本</label><select id="kversion"></select><div id="bootDrivers" hidden></div><div id="packageBlock"><h3>可选工具组</h3><div class="choices" id="toolGroups"></div><div class="toolbar" id="toolSummary"></div><div id="choices"></div><label>本次追加 APT 包（空格或换行分隔）</label><textarea id="packages" placeholder="fio htop sysstat"></textarea></div>' +
           routing()) +
       '<button class="primary" id="save">确认</button>',
     !importing,
@@ -204,6 +204,23 @@ async function image(importing, chosen = 0, parent = "") {
             )
             .join("")
         : "");
+    const kv=$("kversion"),box=$("bootDrivers");
+    kv.onchange=safe(async()=>{
+      const id=kv.value;
+      box.hidden=!id;
+      box.dataset.ready="";
+      box.textContent="";
+      if(!id)return;
+      const {modules}=await compilation("modules",{id});
+      if(kv.value!==id)return;
+      box.innerHTML="<h3>启动时提前加载</h3><p>模块随 initramfs 分发，取消勾选后按硬件匹配加载。内建驱动始终生效。</p>"+
+        Object.entries(modules).map(([m,v])=>v==="m"?
+          '<label><input type="checkbox" checked value="'+esc(m)+'"> '+esc(m)+'</label>':
+          '<span> '+esc(m)+(v==="y"?"（内建）":"（未编译）")+'</span>').join("")+
+        ("ps3stor" in modules?"":"<p>未记录灵达 ps3stor 编译选项</p>");
+      box.dataset.ready=id;
+    });
+    kv.onchange();
     $("choices").innerHTML = ["apt", "local"]
       .map(
         (source) =>
@@ -232,16 +249,6 @@ async function image(importing, chosen = 0, parent = "") {
       .join("");
   }
   if (!importing) {
-    $("parent").innerHTML = baseOptions();
-    $("parent").value = parent || bases()[0]?.version || "";
-    $("method").value = parent ? "derived" : "full";
-    function mode() {
-      const m = $("method").value;
-      $("packageBlock").hidden = m === "derived";
-      $("parent").hidden = m !== "derived";
-      $("kversion").disabled = m === "base";
-      if (m === "base") $("kversion").value = "";
-    }
     $("toolGroups").innerHTML=Object.entries(cfg.groups).map(([name,pkgs])=>
       '<label title="'+esc(pkgs)+'"><input type="checkbox" value="'+esc(name)+'"> '+esc(name)+'</label>').join("");
     function syncGroups(){
@@ -257,17 +264,9 @@ async function image(importing, chosen = 0, parent = "") {
     }
     $("toolGroups").onchange=syncGroups;
     syncGroups();
-    $("method").onchange = mode;
-    $("arch").onchange = () => {
-      update();
-      syncGroups();
-      $("method").value = "full";
-      mode();
-    };
-    mode();
+    $("arch").onchange = () => {update(); syncGroups();};
     update();
     syncGroups();
-    mode();
   }
   $("save").onclick = () => {
     const body = { arch: $("arch").value, version: $("ver").value.trim() };
@@ -280,13 +279,12 @@ async function image(importing, chosen = 0, parent = "") {
       body.groups=[...$("toolGroups").querySelectorAll(":checked")].map(e=>e.value);
       body.packages = $("packages").value;
       body.kernel_id = Number($("kversion").value) || null;
+      if(body.kernel_id){
+        if($("bootDrivers").dataset.ready!==String(body.kernel_id))return alert("请等待驱动信息加载完成");
+        body.force_modules=Array.from($("bootDrivers").querySelectorAll("input:checked"),x=>x.value);
+      }
       Object.assign(body, targetPlan());
-      body.base = $("method").value === "base";
-      if ($("method").value === "derived") {
-        body.parent = $("parent").value;
-        if (!body.parent || !body.kernel_id)
-          return alert("选择冻结基础镜像和自编内核");
-      } else if (
+      if (
         !body.apt.includes("openssh-server") &&
         !confirm("未选择 SSH 服务，网页终端可能不可用。继续？")
       )

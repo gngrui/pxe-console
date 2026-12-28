@@ -8,16 +8,33 @@ const buildLabels = {
   interrupted: "已中断",
   canceled: "已取消",
 };
-function checkImageVersion(input) {
-  const ok = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(input.value.trim());
-  input.setCustomValidity(
-    ok
-      ? ""
-      : "镜像版本应为 1–64 位，首位为英文字母或数字，仅可使用英文字母、数字、点、短横线及下划线。",
-  );
-  input.oninput = () => input.setCustomValidity("");
-  if (!ok) input.reportValidity();
-  return ok;
+function saveConfig(name,text){
+  const a=document.createElement("a");
+  a.download=name;
+  a.href=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+function configTable(rows,final){
+  return rows.length?table(["配置项","基准","提交",...(final?["最终","结果"]:[])],
+    rows.map(r=>tr(r.slice(0,final?5:3).map(x=>esc(x??"—"))))):"<p>没有配置变化。</p>";
+}
+async function showConfig(id){
+  const r=await compilation("comparison",{id});
+  modal('<h2>K'+Number(id)+' · 配置差异</h2><p>'+esc(r.source)+
+    '　— 表示未记录该项。构建调整包含平台要求和内核依赖变更。</p><div class="toolbar" id="configDownloads"></div>'+
+    '<div class="toolbar"><input id="diffFilter" placeholder="搜索 CONFIG"><label><input type="checkbox" id="onlyEdit"> 仅查看编辑项</label><span id="diffCount"></span></div><div id="configRows"></div>',true);
+  for(const [key,label] of [["baseline","基准"],["config","提交"],["final","最终"]]){
+    if(!r[key])continue;
+    const b=document.createElement("button");b.textContent="下载"+label;
+    b.onclick=()=>saveConfig("K"+id+"-"+key+".config",r[key]);$("configDownloads").append(b);
+  }
+  $("onlyEdit").disabled=!r.baseline;
+  function draw(){
+    const rows=r.rows.filter(x=>x[0].toUpperCase().includes($("diffFilter").value.trim().toUpperCase())&&(!$("onlyEdit").checked||x[1]!==x[2]));
+    $("diffCount").textContent=rows.length+" 项"+(!r.final?" · 尚无最终配置":"");
+    $("configRows").innerHTML=configTable(rows,!!r.final);
+  }
+  $("diffFilter").oninput=$("onlyEdit").onchange=draw;draw();
 }
 async function compileForm(pinned) {
   const [src, settings] = await Promise.all([
@@ -42,7 +59,7 @@ async function compileForm(pinned) {
     )
     .join("");
   modal(
-    '<h2>编译内核 · amd64</h2><label>版本名称</label><input id="kname" maxlength="64" placeholder="例如 scsi-debug-01"><label>源码快照</label><select id="ksnapshot">' +
+    '<h2>编译内核 · amd64</h2><div id="compileSettings"><label for="kname">版本名称</label><input id="kname" maxlength="64" placeholder="例如 scsi-debug-01"><label>源码快照</label><select id="ksnapshot">' +
       opts +
       '<option value="baseline">原始基线</option></select>' +
       '<label>配置来源</label><select id="kpreset"><option value="">上传目标 Live 系统的配置文件</option>' +
@@ -57,21 +74,111 @@ async function compileForm(pinned) {
         )
         .join("") +
       '</select><input id="kfile" type="file"><p>建议使用目标机 /boot/config-$(uname -r)。虚拟机配置可能缺少实机驱动。</p>' +
-      '<div class="formRow">模式 <select id="kmode"><option value="incremental">增量（首次自动完整）</option><option value="full">完整 · 清空上次缓存</option></select> 并发 <input id="kthreads" type="number" value="3" min="1" max="4"></div>' +
-      '<p>每次编译生成独立版本号。关闭调试符号并重置发行版证书路径。仅用于可信测试环境，内核未做 Secure Boot 签名。</p><button class="primary" id="save">开始编译</button>',
+      '<label for="kmode">编译模式</label><select id="kmode"><option value="incremental">增量（首次自动完整）</option><option value="full">完整 · 清空上次缓存</option></select>' +
+      '<label for="kthreads">并发数（1–4）</label><input id="kthreads" type="number" value="3" min="1" max="4">' +
+      '<p>每次编译生成独立版本号。关闭调试符号并重置发行版证书路径。仅用于可信测试环境，内核未做 Secure Boot 签名。</p></div><button class="primary" id="save">开始编译</button>',
+    true,
   );
   if (typeof pinned === "string") $("ksnapshot").value = pinned;
-  $("dialogContent").insertAdjacentHTML(
-    "beforeend",
-    '<label><input type="checkbox" id="linkBuild"> 成功后派生镜像</label><div id="chainOpts" hidden><select id="baseFrom">' +
-      baseOptions() +
-      '</select><input id="nextImage" maxlength="64" placeholder="派生镜像版本，留空自动生成">' +
-      routing() +
-      "</div>",
-  );
-  $("linkBuild").onchange = () =>
-    ($("chainOpts").hidden = !$("linkBuild").checked);
-  $("kpreset").onchange = () => ($("kfile").hidden = !!$("kpreset").value);
+  $("dialogContent").insertAdjacentHTML("beforeend",`
+    <section id="configPane">
+      <div class="toolbar"><b>.config</b>
+        <button id="cfgFind" title="Ctrl+F / Ctrl+H">查找与替换</button>
+        <button id="cfgGo" title="Ctrl+G">跳转行</button>
+        <button id="cfgReset">恢复基准</button><button id="cfgPreview">检查差异</button>
+        <button id="cfgExport">下载配置</button><button id="cfgExpand">展开编辑</button>
+      </div>
+      <div id="driverHint"></div><div id="cfgHint" role="status">选择配置来源后可直接编辑。y 内建，m 模块，# CONFIG_… is not set 禁用。</div>
+      <div id="cfgHost" hidden></div>
+      <div id="cfgChanges" hidden></div>
+    </section>`);
+  const host=$("cfgHost"),hint=$("cfgHint"),file=$("kfile"),preset=$("kpreset"),changes=$("cfgChanges");
+  const pane=$("configPane"),expand=$("cfgExpand"),dialog=$("modal");
+  let baseline="",filename="",seq=0,loaded="",source="",editor=null;
+  function clearPreview(){
+    changes.replaceChildren();
+    changes.hidden=true;
+  }
+  function mount(text){
+    editor?.destroy();
+    editor=null;
+    clearPreview();
+    host.hidden=text===null;
+    for(const button of pane.querySelectorAll("button"))button.disabled=host.hidden;
+    $("save").disabled=host.hidden;
+    if(host.hidden)return;
+    editor=openCode(host,text,()=>{
+      clearPreview();
+      hint.textContent=filename+(editor.value()!==baseline?" · 与基准不同":" · 基准原文");
+    });
+  }
+  mount(null);
+  dialog.addEventListener("close",()=>{
+    ++seq;
+    editor?.destroy();
+    editor=null;
+  },{once:true});
+  function toggle(){
+    const wide=pane.classList.toggle("expanded");
+    expand.textContent=wide?"返回编译设置":"展开编辑";
+    $("dialogContent").scrollTop=0;
+    host.querySelector(".cm-content")?.focus({preventScroll:true});
+  }
+  expand.onclick=toggle;
+  $("cfgFind").onclick=()=>editor.search();
+  $("cfgGo").onclick=()=>editor.go();
+  pane.onkeydown=e=>{
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="g"&&editor){e.preventDefault();editor.go();}
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="h"&&editor){
+      e.preventDefault();editor.search();
+    }
+  };
+  async function read(skip=false){
+    const ticket=++seq,local=file.files[0];
+    file.hidden=!!preset.value;
+    if(skip!==true && editor && editor.value()!==loaded && !confirm("切换配置来源将清除尚未提交的编辑，继续吗？")){
+      preset.value=source;file.hidden=!!source;return;
+    }
+    mount(null);baseline="";$("driverHint").textContent="";
+    hint.textContent="读取配置…";
+    try{
+      const key=preset.value;
+      if(!key&&(!local||local.size>1048576))throw Error("请选择 1 MiB 以内的配置文件");
+      const data=key?(await compilation("preset",{preset:key})).config:await local.text();
+      if(ticket!==seq)return;
+      source=key;filename=key||local.name;baseline=data.replace(/\r\n?/g,"\n");
+      const result=await compilation("defaults",{baseline,revision:$("ksnapshot").value});
+      if(ticket!==seq)return;
+      $("driverHint").textContent="默认配置包含网迅千兆、万兆及 MLX4/5 以太网。"+(result.raid?"灵达选项 CONFIG_"+result.raid:"未识别灵达 ps3stor 构建选项，无法自动启用。");
+      loaded=result.config;mount(loaded);
+      hint.textContent=filename+(loaded!==baseline?" · 已应用驱动默认值，可手动修改或恢复基准":" · 基准原文");
+    }catch(e){if(ticket===seq)hint.textContent=e.message;}
+  }
+  preset.onchange=file.onchange=read;
+  let snapshot=$("ksnapshot").value;
+  $("ksnapshot").onchange=()=>{
+    if(editor && editor.value()!==loaded && !confirm("切换快照将重新加载配置，继续吗？")){
+      $("ksnapshot").value=snapshot;return;
+    }
+    snapshot=$("ksnapshot").value;
+    if(baseline||file.files.length||preset.value)read(true);
+  };
+  $("cfgReset").onclick=()=>{
+    if(editor && confirm("恢复原始基准配置？这也会撤销默认驱动预设。")){
+      mount(baseline);
+      hint.textContent=filename+" · 基准原文";
+    }
+  };
+  $("cfgExport").onclick=()=>saveConfig("pxe.config",editor.value());
+  $("cfgPreview").onclick=safe(async()=>{
+    const config=editor.value(),ticket=seq;
+    const r=await compilation("preview",{baseline,config});
+    if(ticket!==seq||config!==editor?.value())return;
+    changes.innerHTML=configTable(r.rows,false);
+    changes.hidden=false;
+    hint.textContent="相对基准修改 "+r.rows.length+" 项";
+    changes.scrollTop=0;
+  });
   $("save").onclick = safe(async () => {
     const values = {
       name: $("kname").value.trim(),
@@ -80,24 +187,9 @@ async function compileForm(pinned) {
       jobs: Number($("kthreads").value),
       preset: $("kpreset").value,
     };
-    if ($("linkBuild").checked) {
-      if (!$("baseFrom").value) throw Error("先完整构建冻结基础镜像");
-      if ($("nextImage").value.trim() && !checkImageVersion($("nextImage")))
-        return;
-      values.derive = {
-        arch: "amd64",
-        parent: $("baseFrom").value,
-        version: $("nextImage").value.trim(),
-        ...targetPlan(),
-      };
-    }
     if (!values.name) throw Error("请输入版本名称");
-    if (!values.preset) {
-      const file = $("kfile").files[0];
-      if (!file || file.size > 1048576)
-        throw Error("请选择 1 MiB 以内的配置文件");
-      values.config = await file.text();
-    }
+    if(!editor || !baseline || !editor.value())throw Error("请先载入并编辑配置");
+    Object.assign(values,{baseline,filename,config:editor.value(),preset:source});
     const button = $("save");
     button.disabled = true;
     try {
@@ -169,7 +261,7 @@ function buildPage(root) {
               ) + " 秒",
               '<button data-info="' +
                 row.id +
-                '">日志</button>' +
+                '">日志</button><button data-config-id="'+row.id+'">配置差异</button>' +
                 (running
                   ? '<button data-cancel="' + row.id + '">取消</button>'
                   : (row.status === "ready"
@@ -190,6 +282,7 @@ function buildPage(root) {
           if (Number(b.dataset.info) === selectedId)
             b.closest("tr").classList.add("chosen");
           b.onclick = safe(async () => {
+            if (b.dataset.configId) return showConfig(b.dataset.configId);
             if (b.dataset.info) return root.load(Number(b.dataset.info));
             if (b.dataset.live) return image(false, Number(b.dataset.live));
             const cancel = !!b.dataset.cancel,

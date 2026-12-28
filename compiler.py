@@ -93,6 +93,24 @@ class Compiler:
                     native=platform.machine(),
                     demo=self.demo,
                 )
+            if op == "defaults":
+                validate_config(b["baseline"])
+                raid = linkdata_option(self.kernel,self.kernel.revision(b["revision"]))
+                return dict(config=driver_defaults(b["baseline"],raid), raid=raid)
+            if op == "modules":
+                self.artifact(c,int(b["id"]),"amd64")
+                return dict(modules=driver_list(self.folder(b["id"])))
+            if op == "preset":
+                file=configs().get(b.get("preset"))
+                if not file:
+                    raise ValueError("配置不存在")
+                return dict(config=file.read_text())
+            if op == "comparison":
+                return comparison(self.folder(b["id"]))
+            if op == "preview":
+                validate_config(b.get("baseline"))
+                validate_config(b.get("config"))
+                return dict(rows=diff_config(b["baseline"],b["config"],None))
             if op == "log":
                 path = self.folder(b["id"]) / "build.log"
                 if not path.exists():
@@ -147,19 +165,21 @@ class Compiler:
             name = b["name"].strip()
             if not 1 <= len(name) <= 64:
                 raise ValueError("请输入 1–64 字符的名称")
-            config = b.get("config") or configs()[b["preset"]].read_text()
-            if (
-                len(config) > 1024 * 1024
-                or "CONFIG_X86_64=y" not in config.splitlines()
-            ):
-                raise ValueError("需要 amd64 的完整 .config，最大 1 MiB")
-            if any(
-                not re.fullmatch(r"(?:#.*|CONFIG_[A-Za-z0-9_]+=.*)?", line)
-                or "$" in line
-                or "`" in line
-                for line in config.splitlines()
-            ):
-                raise ValueError("配置文件包含不支持的行或变量")
+            preset=b.get("preset")
+            if preset:
+                baseline=configs()[preset].read_text()
+                if b.get("baseline",baseline)!=baseline:
+                    raise ValueError("基准配置已变化，请重新载入")
+                source="/boot/"+preset
+            else:
+                baseline=b.get("baseline",b.get("config"))
+                source="上传文件 · "+Path(str(b.get("filename") or ".config")).name[:120]
+            config=b.get("config",baseline)
+            validate_config(baseline)
+            raid = linkdata_option(self.kernel,rev)
+            if "baseline" not in b:
+                config = driver_defaults(config,raid)
+            validate_config(config)
             mode = b.get("mode", "incremental")
             if mode not in ("full", "incremental"):
                 raise ValueError("未知编译模式")
@@ -172,9 +192,12 @@ class Compiler:
                 (name, rev, mode, jobs, time.time()),
             ).lastrowid
             if b.get("derive"):
-                self.reserve(c, b["derive"], num)
+                raise ValueError("已取消联动构建")
             folder = self.folder(num)
             folder.mkdir(exist_ok=True)
+            (folder / "raid.symbol").write_text(raid)
+            (folder / "baseline.config").write_text(baseline)
+            (folder / "baseline.source").write_text(source)
             (folder / "input.config").write_text(config)
             if busy_other(c, num):
                 c.execute("UPDATE kernels SET status='queued' WHERE id=?", (num,))
@@ -222,6 +245,7 @@ class Compiler:
                     with self.db() as c:
                         c.execute("UPDATE kernels SET mode='full' WHERE id=?", (num,))
                 header = dict(
+                    raid=(folder/"raid.symbol").read_text() if (folder/"raid.symbol").exists() else "",
                     commit=rev,
                     previous=prev,
                     id=num,
@@ -337,3 +361,108 @@ class Compiler:
         if not row or arch != "amd64":
             raise ValueError("内核不可用或架构不符")
         return dict(row)
+
+
+def validate_config(text):
+    if (not isinstance(text,str) or len(text.encode())>1048576
+            or "CONFIG_X86_64=y" not in text.splitlines()):
+        raise ValueError("需要完整 amd64 .config，最大 1 MiB，须含 CONFIG_X86_64=y")
+    seen={}
+    for n,line in enumerate(text.splitlines(),1):
+        if (not re.fullmatch(r"(?:#.*|CONFIG_[A-Za-z0-9_]+=.+)?",line)
+                or any(ch in line for ch in ("$", chr(96), "\x00"))):
+            raise ValueError(f"配置第 {n} 行格式错误或含不支持的变量")
+        m=re.fullmatch(r"(?:# (CONFIG_\w+) is not set|(CONFIG_\w+)=.+)",line)
+        if m:
+            k=m[1] or m[2]
+            if k in seen:
+                raise ValueError(f"{k} 重复定义于第 {seen[k]}、{n} 行")
+            seen[k]=n
+
+
+def parse_config(text):
+    result={}
+    for line in (text or "").splitlines():
+        if line.startswith("CONFIG_") and "=" in line:
+            k,v=line.split("=",1)
+            result[k]=v
+        elif re.fullmatch(r"# CONFIG_\w+ is not set",line):
+            result[line.split()[1]]="n"
+    return result
+
+
+def diff_config(base,edited,final):
+    maps=[parse_config(s) for s in (base,edited,final)]
+    rows=[]
+    for k in sorted(set().union(*maps)):
+        a,b,c=[m.get(k) for m in maps]
+        changed=base is not None and a!=b
+        adjusted=final is not None and b!=c
+        if changed or adjusted:
+            label="已编辑" if changed else "构建调整"
+            if adjusted and changed:
+                label="与提交不同"
+            rows.append([k,a,b,c,label])
+    return rows
+
+
+def comparison(folder):
+    def read(name):
+        path=folder/name
+        return path.read_text() if path.is_file() else None
+    base,submitted,final=[read(k+".config") for k in ("baseline","input","final")]
+    if submitted is None:
+        raise ValueError("未保存该任务的输入配置")
+    return dict(source=read("baseline.source") or "旧任务未记录基准",
+                baseline=base,config=submitted,final=final,rows=diff_config(base,submitted,final))
+
+# Map only the deployment defaults, not a PCI database.
+BOOT_MODULES = {"NGBE":"ngbe", "TXGBE":"txgbe", "MLX4_CORE":"mlx4_core",
+                "MLX4_EN":"mlx4_en", "MLX5_CORE":"mlx5_core"}
+
+
+def linkdata_option(kernel, rev):
+    for path in ("linkdata/ps3stor", "linkdata", "ps3stor", ""):
+        prefix = "drivers/scsi/" + (path + "/" if path else "")
+        text = kernel.git("show", rev + ":" + prefix + "Makefile", check=False).decode(errors="replace")
+        match = re.search(r"(?m)^\s*obj-\$\(CONFIG_([A-Z0-9_]+)\)\s*[:+]?=\s*(?:linkdata/)?ps3stor(?:\.o|/)(?:\s|$)", text)
+        if match:
+            return match[1]
+    return ""
+
+
+def driver_defaults(text, raid):
+    options = dict.fromkeys(("PCI","NET","NETDEVICES","ETHERNET","NET_VENDOR_WANGXUN",
+                             "NET_VENDOR_MELLANOX","MLX5_CORE_EN"), "y")
+    options.update(dict.fromkeys(BOOT_MODULES, "m"))
+    if raid:
+        options[raid] = "m"
+    current = parse_config(text)
+    for sym, value in options.items():
+        key = "CONFIG_" + sym
+        if current.get(key) == "y":
+            continue
+        line = key + "=" + value
+        if key in current:
+            text = re.sub(r"^(?:# "+key+r" is not set|"+key+r"=.*)$", line, text, flags=re.M)
+        else:
+            text = text.rstrip("\n")+"\n"+line+"\n"
+    return text
+
+
+def driver_list(folder):
+    symbols = BOOT_MODULES.copy()
+    meta = folder / "raid.symbol"
+    if meta.exists() and meta.read_text():
+        symbols[meta.read_text()] = "ps3stor"
+    cfg = parse_config((folder/"final.config").read_text())
+    return {name:cfg.get("CONFIG_"+sym,"n") for sym,name in symbols.items()}
+
+
+def boot_policy(folder, forced):
+    available = [name for name, state in driver_list(folder).items() if state == "m"]
+    if forced is None:
+        forced = available
+    if not isinstance(forced,list) or any(name not in available for name in forced):
+        raise ValueError("只能提前加载已编译的模块")
+    return "".join(name + (" force\n" if name in forced else " auto\n") for name in available)

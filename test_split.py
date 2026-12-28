@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
         c.close()
         assert r.status==status,(path,r.status,data[:120])
         return data
-    assert b"0.18.1" in request(management,"/",200)
+    assert b"0.19.5" in request(management,"/",200)
     (d/"management-ips").write_text("192.168.253.1")
     request(management,"/",200,source="127.0.0.4")
     request(management,"/api/presence",200,source="127.0.0.4")
@@ -41,6 +41,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert request(deployment,"/boot/amd64",200).startswith(b"#!ipxe")
     request(deployment,"/agent/checkin",401,{})
     assert "device" in json.loads(request(deployment,"/agent/checkin",200,{"inventory":{"serial":"LAB","boot_id":"x","agent_version":"0.17.2"}},tls=True))
+    assert "device" in json.loads(request(deployment,"/agent/checkin",200,{"inventory":{"serial":"LAB19","boot_id":"y","agent_version":"0.19.0","nic_vendor":[{"tool":"flint","status":"成功"}]}},tls=True))
     for srv in (management,deployment):
         srv.shutdown()
         srv.server_close()

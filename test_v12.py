@@ -75,7 +75,7 @@ def slow_scan():
     return {"disks":{}, "network":[]}
 def registration(path, data):
     events.append("checkin")
-    assert data["inventory"]["agent_version"] == "0.17.2" and "disks" not in data["inventory"]
+    assert data["inventory"]["agent_version"] == "0.19.0" and "disks" not in data["inventory"]
     return {"device":"client"}
 def stop(delay):
     assert started.wait(2)

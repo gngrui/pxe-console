@@ -20,3 +20,20 @@ assert.equal(groups['Redfish BIOS SD'][0][1],'Auto');
 assert.equal(groups['Redfish BIOS 设置区'][0][1],'Disabled');
 `,{assert,arr:x=>x||[]});
 console.log('PASS: separate Suma BIOS, SD and Settings');
+vm.runInNewContext(hw.slice(hw.indexOf('function extraGroups'),hw.indexOf('function reportRows'))+`
+const result=extraGroups({agent_version:'0.19.0',nic_vendor:[{pci:'0000:01:00.0',ports:'eth0',tool:'flint',status:'成功',fields:[['PSID','ABC']],text:'PSID: ABC'}]});
+assert.equal(result.find(g=>g.name==='网卡厂商参数').rows[0][3],'ABC');
+assert.equal(result.find(g=>g.name==='网卡工具').rows[0][1],'eth0');
+`,{assert,arr:v=>v||[],raidInfo:()=>({ctrl:[],pd:[],vd:[],issues:[]}),rfGroups:()=>{},commandText:()=>'',dmi:()=>[],date:String,fields:()=>({})});
+console.log('PASS vendor hardware groups');
+vm.runInNewContext(hw.slice(hw.indexOf('const canon ='),hw.indexOf('function topology'))+`
+const details={"Drive /c0/e32/s4 - Detailed Information":{
+  "Drive /c0/e32/s4 Device attributes":{"SN":" SAX1 ","Firmware Revision":"F1","Link Speed":"12Gb/s"},
+  "Drive /c0/e32/s4 State":{"Media Error Count":0,"Drive Temperature":"32C"}}};
+const json=x=>({text:JSON.stringify({Controllers:[{"Command Status":{Controller:0,Status:"Success"},"Response Data":x}]})});
+const data=raidInfo({raid:{storcli:json({"PD LIST":[{"EID:Slt":"32:4",Size:"1.8 TB",Model:"Test",Med:"HDD",Intf:"SAS"}]}),storcli_physical:json(details),
+ssacli:{text:"Smart Array in Slot 1\\n physicaldrive 1I:1:2\\n Model: SSD1\\n Firmware Revision: V2\\n Size: 2 TB"}}});
+assert.equal(data.pd.length,2);assert.equal(data.pd[0][5],"SAX1");assert.equal(data.pd[0][7],"F1");
+assert.equal(data.pd[0][8],"1.8 TB");assert.equal(data.pd[0][15],0);assert.equal(data.pd[1][7],"V2");
+`,{assert,arr:v=>v||[],commandText:x=>x.text});
+console.log("PASS physical drive detail and SSA");

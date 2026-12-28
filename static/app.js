@@ -44,7 +44,6 @@ const status = (x) =>
   "</span>";
 const titles = {
   storage: "存储管理",
-  tree: "派生关系",
   tasks: "构建任务",
   devices: "设备管理",
   images: "镜像管理",
@@ -59,7 +58,7 @@ async function api(path, data) {
   let r = await fetch("/api/" + path, {
     signal:
       data === undefined
-        ? AbortSignal.timeout(path === "presence" ? 3000 : 30000)
+        ? AbortSignal.timeout(path === "presence" ? 3000 : path.startsWith("image-support?") ? 250000 : 30000)
         : undefined,
     method: data === undefined ? "GET" : "POST",
     headers: {
@@ -152,7 +151,7 @@ function render() {
     .forEach((b) => b.classList.toggle("active", b.dataset.page === page));
   if (page === "catalog" || page === "kernel" || page === "builds")
     return extensionPage(page);
-  if (["storage", "tree", "tasks"].includes(page)) return safe(monitor)(page);
+  if (["storage", "tasks"].includes(page)) return safe(monitor)(page);
   let h = "";
   if (page === "devices") {
     let ds = state.devices.filter((d) =>
@@ -252,12 +251,7 @@ function render() {
             esc(i.arch),
             "<strong>" +
               esc(i.version) +
-              "</strong>" +
-              (i.kind === "base"
-                ? " · 冻结"
-                : i.parent
-                  ? " ← " + esc(i.parent)
-                  : ""),
+              "</strong>",
             i.kernel_id ? "K" + i.kernel_id : "默认 / 外部",
             status(
               {
@@ -272,7 +266,7 @@ function render() {
               i.id +
               '" ' +
               (i.status === "ready" ? "" : "disabled") +
-              '>软件包</button><button data-log="' +
+              '>软件包 / 驱动</button><button data-log="' +
               i.id +
               '">日志</button>' +
               (active
@@ -280,18 +274,10 @@ function render() {
                 : i.status === "ready"
                   ? '<button data-activate="' + i.id + '">启用</button>'
                   : "") +
-              (i.kind === "base" && i.status === "ready"
-                ? '<button data-derive="' +
-                  i.id +
-                  '">派生</button><button data-unlock="' +
-                  i.id +
-                  '">解锁</button>'
-                : "") +
               '<button class="danger" data-delete="' +
               i.id +
               '" ' +
               (active ||
-              (i.kind === "base" && i.status === "ready") ||
               ["building", "queued"].includes(i.status)
                 ? 'disabled title="请先停用版本或等待构建结束"'
                 : "") +
@@ -513,7 +499,7 @@ async function imagePackages(i) {
         '</p><div class="cards">' +
         metric("实际安装总数", p.installed.length) +
         metric("已识别指定包", p.requested.length) +
-        "</div><h3>指定安装的软件包</h3>" +
+        "</div>"+supportTools(p)+'<button id="inspectSupport">检查镜像驱动</button><div id="supportRows"></div><h3>指定安装的软件包</h3>' +
         table(
           ["来源", "软件包", "版本", "架构"],
           p.requested.map((x) =>
@@ -533,6 +519,15 @@ async function imagePackages(i) {
         '</details><div class="toolbar"><button id="packageExport">导出软件包 JSON</button></div>',
       true,
     );
+    $("inspectSupport").onclick=async()=>{
+      const box=$("supportRows"),btn=$("inspectSupport");
+      btn.disabled=true;box.textContent="读取启动镜像和根文件系统…";
+      try {
+        const r=await api("image-support?arch="+encodeURIComponent(i.arch)+"&version="+encodeURIComponent(i.version));
+        box.innerHTML="<p>"+esc(r.release)+" · 表中仅列常见驱动，文件存在不保证设备已绑定。</p>"+
+          table(["硬件","模块","配置项","检测位置","说明"],r.rows.map(row=>tr(row.map(esc))));
+      } catch(e){box.textContent=e.message;} finally{btn.disabled=false;}
+    };
     $("packageExport").onclick = () =>
       downloadFile(
         "packages-" + i.arch + "-" + i.version + ".json",
@@ -1066,11 +1061,11 @@ function displayHardware(d, active = "overview") {
       overview: ["整机", "运行环境", "CPU", "处理器插槽"],
       disk: ["磁盘", "健康与扇区", "NVMe 控制器", "命名空间"],
       memory: ["内存", "内存阵列"],
-      net: ["网卡"],
+      net: ["网卡","网卡工具","网卡厂商参数","网卡查询输出"],
       firmware: ["本地固件","带内采集诊断","固件属性","Linux 实际状态", "SCELNX", "UEFI 启动项", "BIOS 参数", "BMC", "BMC 网络", "FRU", "传感器", "电源"],
       pci: ["PCIe", "内核模块"],
       fw: ["固件汇总"],
-      diag: ["采集诊断","带内采集诊断"],
+      diag: ["采集诊断","带内采集诊断","网卡工具"],
     };
     let html =
       t === "raw"
@@ -1140,7 +1135,18 @@ function displayHardware(d, active = "overview") {
     $("scanStamp").textContent = "  已请求扫描，完成后刷新详情";
   });
   $("rescanOne").disabled =
-    !["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2"].includes(i.agent_version) ||
+    !["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2", "0.19.0"].includes(i.agent_version) ||
     ["pending", "running"].includes(d.scan_state);
   show(active);
+}
+
+function supportTools(p) {
+  const tools={"pxe-wxtool":"网迅 · 网卡查询","pxe-scelnx":"AMI BIOS · Setup 参数",
+    mft:"NVIDIA Mellanox · 固件及链路查询",storcli:"MegaRAID · 控制器及磁盘",
+    storcli64:"MegaRAID · 控制器及磁盘",storcli2:"MegaRAID · 新版管理工具",
+    perccli:"Dell PERC",ssacli:"HPE Smart Array",arcconf:"Microchip Adaptec"};
+  const rows=p.installed.filter(x=>Object.hasOwn(tools,x.name)||p.local_packages?.includes(x.name));
+  return "<h3>镜像内的硬件工具与本地包</h3>"+(rows.length?
+    table(["适用硬件 / 用途","软件包","版本"],rows.map(x=>tr([esc(tools[x.name]||"其他本地包"),esc(x.name),esc(x.version)]))):
+    "<p>未发现已知工具包。</p>");
 }
