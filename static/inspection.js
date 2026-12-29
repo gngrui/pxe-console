@@ -468,12 +468,16 @@ function renderInspectionReportHtml(d, i, opts = {}) {
   const categories = ["全部", "★ 关键参数", ...new Set(annotatedBios.map((x) => x.category))];
 
   // 1. Overview Section
+  const bmcUsersText = bmcUsers.length
+    ? bmcUsers.map((u) => `${esc(clean(u.username))} <span class="insp-mu">(${esc(clean(u.role))})</span>`).join("、")
+    : "—";
   const overviewSec =
     `<section class="insp-sec" id="sec-overview"><h3><span>系统概览</span>` +
     `<span class="insp-mu">${esc(i.scan_received ? "采集时间: " + date(i.scan_received) : "尚未完成完整扫描")}${i.scan_seconds ? ` · 耗时 ${i.scan_seconds}s` : ""}</span></h3>` +
     `<div class="insp-grid">` +
     inspCard("适配机型配置", `<span class="bdg bdg-bl">${esc(profile.name)}</span>`) +
     inspCard("BMC IP", `<code>${esc(bmcIp)}</code>`) +
+    inspCard("已配置带外用户", bmcUsersText) +
     inspCard("PXE 带内 IP", `<code>${esc(clean(d.ip))}</code>`) +
     inspCard("Manufacturer", esc(clean(i.vendor))) +
     inspCard("Model", esc(clean(i.model))) +
@@ -528,11 +532,81 @@ function renderInspectionReportHtml(d, i, opts = {}) {
       : "") +
     `</section>`;
 
-  // 3. Memory Section
+  // 3. Memory Section (with real in-band EDAC + IPMI SEL ECC health)
+  const memEcc = obj(i.memory_ecc);
+  const edac = obj(memEcc.edac);
+  const selMem = obj(memEcc.sel);
+  const eccHasData = Boolean(memEcc.status && memEcc.status !== "unknown");
+  const edacDimms = arr(edac.dimms);
+  const selMemEvents = arr(selMem.events);
+  const normLoc = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+  function dimmHealthCell(locator) {
+    if (!eccHasData) return statusBdg("—");
+    const nl = normLoc(locator);
+    let ce = 0;
+    let ue = 0;
+    let matched = false;
+    if (nl) {
+      for (const ed of edacDimms) {
+        const el = normLoc(ed.label);
+        if (el && (el.includes(nl) || nl.includes(el))) {
+          ce += Number(ed.ce) || 0;
+          ue += Number(ed.ue) || 0;
+          matched = true;
+        }
+      }
+      for (const ev of selMemEvents) {
+        const sl = normLoc(ev.locator || ev.sensor);
+        if (sl && (sl.includes(nl) || nl.includes(sl))) {
+          if (ev.level === "ue") ue++;
+          else if (ev.level === "ce") ce++;
+          matched = true;
+        }
+      }
+    }
+    if (ue > 0) return `<span class="bdg bdg-rd">异常 (UE:${ue})</span>`;
+    if (ce > 0) return `<span class="bdg bdg-yl">告警 (CE:${ce})</span>`;
+    if (memEcc.status === "ok" || matched) return statusBdg("OK");
+    return `<span class="bdg bdg-yl">见上方汇总</span>`;
+  }
+
+  const eccBanner = eccHasData
+    ? `<div class="${memEcc.status === "error" ? "insp-alert" : memEcc.status === "warn" ? "insp-warn" : "insp-sub"}">` +
+      `<b>带内内存 ECC 健康汇总（EDAC + IPMI SEL，免密）：</b>` +
+      `状态 ${statusBdg(memEcc.status === "error" ? "异常" : memEcc.status === "warn" ? "告警" : "OK")} · ` +
+      `可纠正错误 (CE): <b>${Number(memEcc.total_ce) || 0}</b> · ` +
+      `不可纠正错误 (UE): <b>${Number(memEcc.total_ue) || 0}</b> · ` +
+      `EDAC 控制器: ${edac.available ? `${arr(edac.controllers).length} 个` : "未启用"} · ` +
+      `IPMI SEL 内存事件: ${selMem.available ? `${Number(selMem.total_events) || 0} 条` : "未采集"}` +
+      `</div>`
+    : `<div class="insp-sub">当前记录尚未包含带内 ECC（EDAC / IPMI SEL）数据，点击右上角「重新扫描」即可自动采集内存 CE/UE 健康状态。</div>`;
+
+  const selEventsHtml = selMemEvents.length
+    ? `<details style="margin-top:8px"><summary><b>IPMI SEL 内存相关告警日志 (${selMemEvents.length} 条)</b></summary>` +
+      inspTable(
+        ["记录 ID", "时间", "传感器", "槽位", "事件描述", "级别"],
+        selMemEvents.map((ev) => [
+          `<code>${esc(clean(ev.id))}</code>`,
+          esc(clean(ev.time)),
+          esc(clean(ev.sensor)),
+          `<code>${esc(clean(ev.locator))}</code>`,
+          { html: esc(clean(ev.event)), wrap: true },
+          ev.level === "ue"
+            ? `<span class="bdg bdg-rd">UE 不可纠正</span>`
+            : ev.level === "ce"
+              ? `<span class="bdg bdg-yl">CE 可纠正</span>`
+              : `<span class="bdg bdg-gy">信息</span>`,
+        ])
+      ) +
+      `</details>`
+    : "";
+
   const memSec =
     `<section class="insp-sec" id="sec-mem"><h3><span>内存条明细 (Memory Modules) — 共 ${mem.length} 条${totalGiB ? ` (${totalGiB} GiB)` : ""}</span></h3>` +
+    eccBanner +
     inspTable(
-      ["槽位 (Locator)", "容量", "类型", "运行频率", "额定频率", "厂商", "序列号", "PartNumber", "Rank", "数据/总位宽", "健康"],
+      ["槽位 (Locator)", "容量", "类型", "运行频率", "额定频率", "厂商", "序列号", "PartNumber", "Rank", "数据/总位宽", "健康 (ECC)"],
       mem.map((m) => [
         `<code>${esc(clean(m.Locator))}</code>`,
         esc(clean(m.Size)),
@@ -544,9 +618,10 @@ function renderInspectionReportHtml(d, i, opts = {}) {
         `<code>${esc(clean(m["Part Number"]))}</code>`,
         esc(clean(m.Rank)),
         esc(`${clean(m["Data Width"])} / ${clean(m["Total Width"])}`),
-        statusBdg("OK"),
+        dimmHealthCell(m.Locator),
       ])
     ) +
+    selEventsHtml +
     `</section>`;
 
   // 4. Storage & RAID Section
@@ -826,8 +901,10 @@ function renderInspectionReportHtml(d, i, opts = {}) {
     `</section>`;
 
   // 8. BMC AccountService / IPMI Users Section
+  const userCh = i.bmc_summary?.user_channel;
   const acctSec =
-    `<section class="insp-sec" id="sec-acct"><h3><span>BMC 用户账户管理 (AccountService · 带内 IPMI)</span></h3>` +
+    `<section class="insp-sec" id="sec-acct"><h3><span>BMC 用户账户管理 (AccountService · 带内 IPMI)</span>` +
+    `<span class="insp-mu">已记录 ${bmcUsers.length} 个已配置用户${userCh != null ? ` · 通道 ${userCh}` : ""}</span></h3>` +
     inspTable(
       ["用户 ID", "用户名", "权限角色 (Role)", "IPMI 消息访问", "链路认证", "启用状态"],
       bmcUsers.map((u) => [
@@ -899,7 +976,7 @@ function renderInspectionReportHtml(d, i, opts = {}) {
     ["nic", "网卡与光模块", "net"],
     ["oob", "带外管理口", "oob"],
     ["bios", `BIOS设置 (${annotatedBios.length})`, "firmware"],
-    ["acct", "BMC用户", "acct"],
+    ["acct", `BMC用户 (${bmcUsers.length})`, "acct"],
     ["diag", "PCIe与诊断", "pci"],
   ];
 
@@ -908,7 +985,7 @@ function renderInspectionReportHtml(d, i, opts = {}) {
     navItems
       .map(([sec, label, hwtab], idx) =>
         standalone
-          ? `<a href="#sec-${sec}">${esc(label)}</a>`
+          ? `<a href="#sec-${sec}" data-sec="sec-${sec}" class="${idx === 0 ? "active" : ""}">${esc(label)}</a>`
           : `<button type="button" data-sec="sec-${sec}" data-hwtab="${hwtab}" class="${idx === 0 ? "active" : ""}">${esc(label)}</button>`
       )
       .join("") +
@@ -1002,11 +1079,74 @@ function bindBiosFilters(root) {
   apply();
 }
 
+function bindNavScrollSpy(root, scrollEl) {
+  const nav = root.querySelector(".insp-nav");
+  if (!nav) return;
+  const items = Array.from(nav.querySelectorAll("[data-sec]"));
+  if (!items.length) return;
+  const pairs = items
+    .map((el) => ({ el, sec: root.querySelector("#" + el.dataset.sec) }))
+    .filter((p) => p.sec);
+  if (!pairs.length) return;
+
+  const isWin = !scrollEl || scrollEl === window || scrollEl === document;
+  const setActive = (targetEl) => {
+    items.forEach((b) => b.classList.toggle("active", b === targetEl));
+  };
+
+  let ticking = false;
+  const update = () => {
+    ticking = false;
+    const navH = nav.getBoundingClientRect().height || 36;
+    const containerTop = isWin ? 0 : scrollEl.getBoundingClientRect().top;
+    const threshold = containerTop + navH + 20;
+    const atBottom = isWin
+      ? window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 8
+      : scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 8;
+    if (atBottom) {
+      setActive(pairs[pairs.length - 1].el);
+      return;
+    }
+    let current = pairs[0];
+    for (const p of pairs) {
+      if (p.sec.getBoundingClientRect().top <= threshold) {
+        current = p;
+      } else {
+        break;
+      }
+    }
+    setActive(current.el);
+  };
+
+  const onScroll = () => {
+    if (!ticking) {
+      ticking = true;
+      requestAnimationFrame(update);
+    }
+  };
+
+  if (isWin) {
+    window.addEventListener("scroll", onScroll, { passive: true });
+  } else {
+    scrollEl.onscroll = onScroll;
+  }
+
+  items.forEach((el) => {
+    el.onclick = (e) => {
+      if (el.tagName === "A") e.preventDefault();
+      setActive(el);
+      const target = root.querySelector("#" + el.dataset.sec);
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+  });
+  update();
+}
+
 function buildStandaloneInspectionHtml(d, i, baseline = null) {
   const profile = detectDeviceProfile(i);
   const title = `服务器资产与硬件巡检报告 - ${clean(profile?.name || i.model)} - 序列号: ${clean(d.serial)}`;
   const bodyHtml = renderInspectionReportHtml(d, i, { standalone: true, baseline });
-  const inlineJs = `(${bindBiosFilters.toString()})(document);`;
+  const inlineJs = `(${bindBiosFilters.toString()})(document);(${bindNavScrollSpy.toString()})(document,window);`;
   return (
     `<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="UTF-8">\n` +
     `<meta name="viewport" content="width=device-width,initial-scale=1.0">\n` +
@@ -1044,15 +1184,8 @@ displayHardware = function (row, active = "overview", selectedBaselineId = null)
 
   const root = $("dialogContent");
   bindBiosFilters(root);
+  bindNavScrollSpy(root, root);
 
-  // Sticky anchor scroll navigation
-  root.querySelectorAll(".insp-nav button[data-sec]").forEach((btn) => {
-    btn.onclick = () => {
-      root.querySelectorAll(".insp-nav button").forEach((b) => b.classList.toggle("active", b === btn));
-      const target = root.querySelector("#" + btn.dataset.sec);
-      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
-    };
-  });
   if (active && active !== "overview") {
     const matchBtn = root.querySelector(`.insp-nav button[data-hwtab="${active}"]`);
     if (matchBtn) matchBtn.click();

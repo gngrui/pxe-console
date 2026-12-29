@@ -679,6 +679,122 @@ def parse_ipmi_users(text):
     return users
 
 
+def _read_int(path):
+    try:
+        return int(Path(path).read_text(encoding="utf-8", errors="replace").strip())
+    except Exception:
+        return None
+
+
+def _read_str(path):
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace").strip()
+    except Exception:
+        return ""
+
+
+def collect_edac_memory(root=Path("/sys/devices/system/edac/mc")):
+    """Collect in-band Linux EDAC memory controller & DIMM CE/UE counters (no BMC credentials needed)."""
+    root = Path(root)
+    result = {
+        "available": False,
+        "total_ce": 0,
+        "total_ue": 0,
+        "controllers": [],
+        "dimms": [],
+    }
+    if not root.is_dir():
+        return result
+    mcs = sorted(p for p in root.glob("mc*") if p.is_dir() and re.match(r"^mc\d+$", p.name))
+    if not mcs:
+        return result
+    result["available"] = True
+    for mc in mcs:
+        ce = _read_int(mc / "ce_count") or 0
+        ue = _read_int(mc / "ue_count") or 0
+        ce_noinfo = _read_int(mc / "ce_noinfo_count") or 0
+        ue_noinfo = _read_int(mc / "ue_noinfo_count") or 0
+        result["total_ce"] += ce
+        result["total_ue"] += ue
+        result["controllers"].append(
+            {
+                "mc": mc.name,
+                "name": _read_str(mc / "mc_name"),
+                "ce": ce,
+                "ue": ue,
+                "ce_noinfo": ce_noinfo,
+                "ue_noinfo": ue_noinfo,
+            }
+        )
+        # Modern EDAC exposes dimm* / rank* subdirectories with per-DIMM labels and counts
+        for dimm in sorted(p for p in mc.iterdir() if p.is_dir() and re.match(r"^(dimm|rank)\d+$", p.name)):
+            label = _read_str(dimm / "dimm_label")
+            d_ce = _read_int(dimm / "dimm_ce_count")
+            d_ue = _read_int(dimm / "dimm_ue_count")
+            if d_ce is None and d_ue is None and not label:
+                continue
+            result["dimms"].append(
+                {
+                    "mc": mc.name,
+                    "node": dimm.name,
+                    "label": label,
+                    "ce": d_ce or 0,
+                    "ue": d_ue or 0,
+                }
+            )
+    return result
+
+
+def parse_ipmi_sel_memory(text):
+    """Parse `ipmitool sel elist` output and extract Memory / ECC events."""
+    events = []
+    ce_events = 0
+    ue_events = 0
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if not s or "|" not in s:
+            continue
+        if not re.search(r"memory|ecc|dimm", s, re.I):
+            continue
+        parts = [p.strip() for p in s.split("|")]
+        rec_id = parts[0] if len(parts) > 0 else ""
+        date_str = parts[1] if len(parts) > 1 else ""
+        time_str = parts[2] if len(parts) > 2 else ""
+        sensor = parts[3] if len(parts) > 3 else ""
+        desc = parts[4] if len(parts) > 4 else ""
+        assertion = parts[5] if len(parts) > 5 else ""
+        blob = f"{sensor} {desc} {assertion}".lower()
+        if any(w in blob for w in ("uncorrectable", "multi-bit", "multibit", "fatal", "disabled")):
+            level = "ue"
+            ue_events += 1
+        elif any(w in blob for w in ("correctable", "single-bit", "singlebit", "scrub", "ecc")):
+            level = "ce"
+            ce_events += 1
+        else:
+            level = "info"
+        # Extract DIMM locator hint if present in sensor or description
+        m_loc = re.search(r"\b((?:CPU\d+_)?(?:P\d+[-_])?DIMM[A-Z0-9_-]*)\b", f"{sensor} {desc}", re.I)
+        events.append(
+            {
+                "id": rec_id,
+                "time": f"{date_str} {time_str}".strip(),
+                "sensor": sensor,
+                "event": desc,
+                "state": assertion,
+                "level": level,
+                "locator": m_loc.group(1) if m_loc else "",
+            }
+        )
+    return {
+        "available": True,
+        "ce_events": ce_events,
+        "ue_events": ue_events,
+        "total_events": len(events),
+        "events": events[-50:],
+    }
+
+
+
 def parse_bmc_summary(mc_text, fru_text="", oob_interfaces=()):
     kv = _kv_lines(mc_text)
     fw = kv.get("Firmware Revision") or ""
@@ -857,26 +973,64 @@ class BaseModelCollector:
             if working_lan_ch is None and not parsed["is_internal"]:
                 working_lan_ch = ch
         users = []
+        user_channel = None
         user_channels = (
             (working_lan_ch,) + tuple(c for c in self.ipmi_user_channels if c != working_lan_ch)
             if working_lan_ch
             else self.ipmi_user_channels
         )
-        for ch in user_channels:
+        for ch in user_channels + tuple(c for c in (8,) if c not in user_channels):
             reply = run_fn(["ipmitool", "user", "list", str(ch)], 6)
             if reply.get("rc") == 0:
                 users = parse_ipmi_users(reply.get("text", ""))
                 if users:
+                    user_channel = ch
                     break
         summary = parse_bmc_summary(
             (mc_info or {}).get("text", ""),
             (fru_info or {}).get("text", ""),
             oob,
         )
+        if user_channel is not None:
+            summary["user_channel"] = user_channel
+        summary["configured_users"] = [u["username"] for u in users]
         return {
             "oob_interfaces": oob,
             "bmc_users": users,
             "bmc_summary": summary,
+        }
+
+    def collect_memory_ecc(self, run_fn, edac_root=Path("/sys/devices/system/edac/mc")):
+        """Collect in-band passwordless memory ECC health via Linux EDAC + IPMI SEL."""
+        edac = collect_edac_memory(edac_root)
+        sel = {
+            "available": False,
+            "ce_events": 0,
+            "ue_events": 0,
+            "total_events": 0,
+            "events": [],
+        }
+        reply = run_fn(["ipmitool", "sel", "elist"], 8)
+        if reply.get("rc") == 0:
+            sel = parse_ipmi_sel_memory(reply.get("text", ""))
+        total_ue = edac["total_ue"] + sel["ue_events"]
+        total_ce = edac["total_ce"] + sel["ce_events"]
+        if total_ue > 0:
+            status = "error"
+        elif total_ce > 0:
+            status = "warn"
+        elif edac["available"] or sel["available"]:
+            status = "ok"
+        else:
+            status = "unknown"
+        return {
+            "memory_ecc": {
+                "status": status,
+                "total_ce": total_ce,
+                "total_ue": total_ue,
+                "edac": edac,
+                "sel": sel,
+            }
         }
 
 
