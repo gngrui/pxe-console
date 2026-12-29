@@ -166,13 +166,9 @@ try {
     $remoteDir = "$RemoteHome/$dirName"
     $remoteCmd = "set -eu; cd '$RemoteHome' && " +
                  "echo '$hash  $zipName' | sha256sum -c - && " +
-                 "rm -rf '$dirName' && " +
-                 "unzip -q -o '$zipName' -d '$dirName' && " +
-                 "if [ -f '$remoteDir/pxe-console/upgrade-split.sh' ]; then " +
-                 "su - root -c 'bash $remoteDir/pxe-console/upgrade-split.sh'; " +
-                 "else " +
-                 "su - root -c 'bash $remoteDir/upgrade-split.sh'; " +
-                 "fi"
+                 "su - root -c 'set -eu; cd $RemoteHome && rm -rf $dirName && unzip -q -o $zipName -d $dirName && " +
+                 "if [ -f $remoteDir/pxe-console/upgrade-split.sh ]; then bash $remoteDir/pxe-console/upgrade-split.sh; " +
+                 "else bash $remoteDir/upgrade-split.sh; fi'"
 
     ssh.exe -t $Target $remoteCmd
     if ($LASTEXITCODE -ne 0) {
