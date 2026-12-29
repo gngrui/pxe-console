@@ -162,13 +162,17 @@ try {
         throw "SCP 上传失败 (exit $LASTEXITCODE)"
     }
 
-    Write-Host "==> 登录虚拟机校验、解压并通过 su - 执行 upgrade-split.sh（请输入 root 密码）..."
-    $suCmd = "cd '$RemoteHome/$dirName' && if [ -d pxe-console ]; then cd pxe-console; fi && bash upgrade-split.sh"
-    $remoteCmd = "set -euo pipefail; cd '$RemoteHome' && " +
+    Write-Host "==> 登录虚拟机校验、解压并通过 su - root 执行 upgrade-split.sh（先输入 SSH 登录密码，出现 Password: 时输入 root 密码）..."
+    $remoteDir = "$RemoteHome/$dirName"
+    $remoteCmd = "set -eu; cd '$RemoteHome' && " +
                  "echo '$hash  $zipName' | sha256sum -c - && " +
                  "rm -rf '$dirName' && " +
                  "unzip -q -o '$zipName' -d '$dirName' && " +
-                 "su - -c `"$suCmd`""
+                 "if [ -f '$remoteDir/pxe-console/upgrade-split.sh' ]; then " +
+                 "su - root -c 'bash $remoteDir/pxe-console/upgrade-split.sh'; " +
+                 "else " +
+                 "su - root -c 'bash $remoteDir/upgrade-split.sh'; " +
+                 "fi"
 
     ssh.exe -t $Target $remoteCmd
     if ($LASTEXITCODE -ne 0) {
