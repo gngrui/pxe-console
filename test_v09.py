@@ -93,8 +93,8 @@ def test(d):
         serial="LAB-SN-01",
         boot_id="1",
         arch="x86_64",
-        vendor="PXE Lab",
-        model="Server 01 · 测试数据",
+        vendor="Suma",
+        model="R6240H0",
         scan_id="01",
         network=[],
         disks=dict(

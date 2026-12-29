@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 import depot, imaging
+import bios_baseline
 import bmc, ssl
 import fleet_ops as ops
 import compiler
 import terminal as bridge
+from agent import profiles as hw_profiles
 from catalog import Catalog
 from kernel import Kernel
 from live_output import wrap
@@ -13,6 +15,19 @@ from package_manifest import manifest, read_status
 from validate_storcli import validate as validate_vendor
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlsplit, parse_qs
+
+SCAN_AGENTS = (
+    "0.9",
+    "0.10.0",
+    "0.10.1",
+    "0.11.2",
+    "0.12.0",
+    "0.16.0",
+    "0.17.1",
+    "0.17.2",
+    "0.19.0",
+    "0.19.6",
+)
 
 BASE = Path(__file__).resolve().parent
 DATA = Path(os.getenv("PXE_DATA", "/var/lib/pxe-console"))
@@ -103,6 +118,7 @@ with db() as c:
     c.execute("BEGIN IMMEDIATE")
     migrate_sn(c)
     compiler.init(c)
+    bios_baseline.init(c)
     c.execute(
         "CREATE TABLE IF NOT EXISTS bindings(token TEXT PRIMARY KEY,owner TEXT,arch TEXT,version TEXT)"
     )
@@ -433,6 +449,7 @@ class Handler(BaseHTTPRequestHandler):
             if not post and path in (
                 "/",
                 "/hardware.js",
+                "/inspection.js",
                 "/fflate.js",
                 "/fleet.js",
                 "/depot.js","/imaging.js",
@@ -488,6 +505,10 @@ class Handler(BaseHTTPRequestHandler):
                 b = json.loads(self.rfile.read(n) or b"{}")
             if path in ("/agent/bmc", "/api/bmc"):
                 return self.send({"error":"Redfish 已暂停"}, 403)
+            if path == "/api/bios-baseline" and post:
+                with db() as c:
+                    out = bios_baseline.handle(c, b)
+                return self.send(out)
             if path == "/api/hardware" and post:
                 ids = b.get("ids")
                 if (
@@ -510,10 +531,10 @@ class Handler(BaseHTTPRequestHandler):
                             raise ValueError("设备已经删除，请刷新")
                         row = dict(r)
                         row.update(presence(r))
+                        inv = json.loads(r["inventory"])
                         if op == "scan":
-                            if row["status"] != "在线" or json.loads(
-                                r["inventory"]
-                            ).get("agent_version") not in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2", "0.19.0"):
+                            hw_profiles.require_supported_inventory(inv, "硬件抓取")
+                            if row["status"] != "在线" or inv.get("agent_version") not in SCAN_AGENTS:
                                 raise ValueError(
                                     row["ip"] + " 需要在线的 v0.9 或更新 Agent"
                                 )
@@ -529,6 +550,17 @@ class Handler(BaseHTTPRequestHandler):
                                 )
                             result.append(key)
                         else:
+                            cleaned_inv, col = bios_baseline.strip_unsupported_inventory(inv)
+                            row["inventory"] = json.dumps(cleaned_inv, ensure_ascii=False)
+                            row["supported_model"] = bool(col)
+                            row["profile_id"] = col.profile_id if col else ""
+                            row["profile_name"] = col.display_name if col else ""
+                            row["supported_models_text"] = hw_profiles.supported_names_text()
+                            row["baselines"] = (
+                                bios_baseline.baselines_for_profile(c, col.profile_id)
+                                if col
+                                else []
+                            )
                             result.append(row)
                 return self.send(result)
             if path == "/api/presence" and not post:
@@ -573,30 +605,38 @@ class Handler(BaseHTTPRequestHandler):
                 for device in snapshot["devices"]:
                     device.update(presence(device))
                     device["scan_state"] = scan_states.get(device["id"])
+                    inv = json.loads(device["inventory"])
+                    col = hw_profiles.resolve_inventory_profile(inv)
                     if q.get("compact") == ["1"]:
-                        inv = json.loads(device["inventory"])
-                        device["inventory"] = json.dumps(
-                            {
-                                k: inv[k]
-                                for k in (
-                                    "serial",
-                                    "uuid",
-                                    "model",
-                                    "vendor",
-                                    "arch",
-                                    "hostname",
-                                    "image",
-                                    "disks",
-                                    "agent_version",
-                                    "scan_received",
-                                    "issues",
-                                    "scan_seconds",
-                                    "release",
-                                )
-                                if k in inv
-                            }
-                        )
+                        compact = {
+                            k: inv[k]
+                            for k in (
+                                "serial",
+                                "uuid",
+                                "model",
+                                "vendor",
+                                "arch",
+                                "hostname",
+                                "image",
+                                "disks",
+                                "agent_version",
+                                "scan_received",
+                                "issues",
+                                "scan_seconds",
+                                "release",
+                                "bios_version",
+                            )
+                            if k in inv
+                        }
+                        compact["profile_id"] = col.profile_id if col else ""
+                        compact["profile_name"] = col.display_name if col else ""
+                        compact["inspection_supported"] = bool(col)
+                        device["inventory"] = json.dumps(compact, ensure_ascii=False)
+                    else:
+                        cleaned_inv, _ = bios_baseline.strip_unsupported_inventory(inv)
+                        device["inventory"] = json.dumps(cleaned_inv, ensure_ascii=False)
                 snapshot["server_time"] = time.time()
+                snapshot["supported_models"] = hw_profiles.supported_models()
                 snapshot["bindings"] = query(
                     "SELECT DISTINCT owner,version FROM bindings"
                 )
@@ -1030,6 +1070,7 @@ class Handler(BaseHTTPRequestHandler):
                             (time.time(), d),
                         )
                     if b.get("inventory") is None:
+                        col = hw_profiles.resolve_inventory_profile(inv)
                         c.execute(
                             "UPDATE devices SET seen=? WHERE id=?", (time.time(), d)
                         )
@@ -1045,7 +1086,8 @@ class Handler(BaseHTTPRequestHandler):
                             ),
                         )
                         inv.pop("scan_received", None)
-                        if "disks" in inv and "network" in inv:
+                        inv, col = bios_baseline.strip_unsupported_inventory(inv)
+                        if col and "disks" in inv and "network" in inv:
                             previous = json.loads(old[0]) if old else {}
                             inv["scan_received"] = (
                                 previous.get("scan_received", time.time())
@@ -1055,7 +1097,7 @@ class Handler(BaseHTTPRequestHandler):
                             )
                         c.execute(
                             "INSERT INTO devices VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ip=excluded.ip,seen=excluded.seen,inventory=excluded.inventory",
-                            (d, ip, serial, time.time(), json.dumps(inv)),
+                            (d, ip, serial, time.time(), json.dumps(inv, ensure_ascii=False)),
                         )
                     c.execute(
                         "UPDATE jobs SET status='interrupted',updated=? WHERE device=? AND status='running' AND updated<?",
@@ -1098,7 +1140,7 @@ class Handler(BaseHTTPRequestHandler):
                         "SELECT ticket FROM scans WHERE device=?", (d,)
                     ).fetchone()
                     ticket = oldscan[0] if oldscan else ""
-                    if inv.get("agent_version") in ("0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2", "0.19.0"):
+                    if col and inv.get("agent_version") in SCAN_AGENTS:
                         if ticket == b.get("scan_ack"):
                             ticket = ""
                         state = b.get("scan_state")

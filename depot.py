@@ -214,6 +214,8 @@ cat >"$src" <<'FLEET_STREAM'
     marker.touch()
 
 def bios_step(data,path,inv):
+    from agent import profiles as hw_profiles
+    col = hw_profiles.require_supported_inventory(inv, "带内 BIOS 抓取")
     f=child(data/"repository",path)
     if not path.startswith("tools/BIOS/") or not f.name.upper().startswith(("SCELNX","AMISCE")) or not f.is_file():
         raise ValueError("请在 tools/BIOS 选择 SCELNX 单文件程序")
@@ -225,7 +227,7 @@ def bios_step(data,path,inv):
             raise ValueError("无法确认工具架构或与 Client 不匹配")
         stream.seek(0)
         sha=hashlib.file_digest(stream,"sha256").hexdigest()
-    if inv.get("agent_version") not in ("0.17.2","0.19.0") or not inv.get("boot_id"):
-        raise ValueError("需要 v0.17.2 或 v0.19.0 Agent")
-    return dict(name="带内 BIOS 采集",body="exit 125",timeout=120,
-                bios=dict(path=path,cpu=cpu,sha256=sha,boot=inv["boot_id"]))
+    if inv.get("agent_version") not in ("0.17.2","0.19.0","0.19.6") or not inv.get("boot_id"):
+        raise ValueError("需要 v0.17.2、v0.19.0 或 v0.19.6 Agent")
+    return dict(name=f"带内 BIOS 采集 ({col.display_name})",body="exit 125",timeout=120,
+                bios=dict(path=path,cpu=cpu,sha256=sha,boot=inv["boot_id"],profile_id=col.profile_id))

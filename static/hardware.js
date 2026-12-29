@@ -1,11 +1,14 @@
 const hwCall = (ids, op = "read") => api("hardware", { ids, op });
 function scanLabel(d, i) {
+  if (i.inspection_supported === false || (typeof detectDeviceProfile === "function" && !detectDeviceProfile(i))) {
+    return `<span class="scan9" title="当前后端仅针对中科可控 R6240H0、曙光 H620-G30 执行硬件抓取">非采集机型</span>`;
+  }
   const age = ageScan(i),
     status =
       { running: "扫描中", failed: "扫描失败", pending: "等待响应" }[
         d.scan_state
       ] ||
-      (!["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2", "0.19.0"].includes(i.agent_version)
+      (!["0.9", "0.10.0", "0.10.1", "0.11.2", "0.12.0", "0.16.0", "0.17.1", "0.17.2", "0.19.0", "0.19.6"].includes(i.agent_version)
         ? "旧 Agent"
         : i.issues?.length
           ? "部分缺失"

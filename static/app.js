@@ -170,7 +170,7 @@ function render() {
       ) +
       '</div><div class="panel"><div class="toolbar"><input id="search" placeholder="搜索 IP / SN / 型号" value="' +
       esc(search) +
-      '"><button id="all">全选当前</button><button id="none">清空选择</button><button data-rescan>重新扫描</button><button data-report>导出硬件</button><button data-assign>指定镜像</button><button id="dispatch" class="primary">下发任务（' +
+      '"><button id="all">全选当前</button><button id="none">清空选择</button><button data-rescan>重新扫描</button><button data-report>导出硬件</button><button data-baselines>BIOS 基线</button><button data-compare>多机对比</button><button data-assign>指定镜像</button><button id="dispatch" class="primary">下发任务（' +
       selected.size +
       "）</button></div>" +
       table(
@@ -180,7 +180,7 @@ function render() {
           "最近心跳",
           "IP 地址",
           "整机 SN",
-          "型号",
+          "适配机型",
           "当前镜像",
           "下次启动",
           "完整扫描",
@@ -199,7 +199,7 @@ function render() {
             '<span data-age="' + d.id + '">' + elapsed(d) + "</span>",
             esc(d.ip),
             esc(d.serial),
-            esc(i.model),
+            typeof modelTagHtml === "function" ? modelTagHtml(i) : esc(i.model),
             esc(i.image),
             esc(
               state.bindings?.find((r) => r.owner === d.id)?.version ||

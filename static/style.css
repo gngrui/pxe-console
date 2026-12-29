@@ -963,3 +963,63 @@ nav details button{padding-left:19px;min-height:29px}
   }
   #compileSettings { border:0; border-bottom:1px solid #bdc5cc; }
 }
+
+/* Inspection report UI & BIOS baseline viewer (R6240H0 / H620-G30) */
+:root {
+  --insp-bg:#f8f9fa; --insp-card:#fff; --insp-pri:#2563eb; --insp-pri-d:#1e40af;
+  --insp-txt:#1f2937; --insp-mu:#6b7280; --insp-bd:#e5e7eb;
+  --insp-gn:#16a34a; --insp-yl:#d97706; --insp-rd:#dc2626;
+  --insp-sh:0 1px 2px rgba(0,0,0,.05); --insp-r:5px;
+}
+#modal:has(.insp-shell) { width:min(1360px,96vw); height:92dvh; }
+#dialogContent:has(.insp-shell) { padding:0; overflow:auto; background:var(--insp-bg); flex:1; }
+.insp-report { font:12.5px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Microsoft YaHei UI",sans-serif; background:var(--insp-bg); color:var(--insp-txt); }
+.insp-banner { background:#dbeafe; color:#1e40af; padding:10px 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; border-bottom:1px solid #bfdbfe; }
+.insp-banner h2 { margin:0; font-size:15px; color:#1e40af; font-weight:600; background:none; border:0; padding:0; }
+.insp-banner-sub { font-size:12px; color:#1e3a8a; margin-top:3px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.insp-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.insp-nav { position:sticky; top:0; z-index:20; background:#fff; border-bottom:1px solid var(--insp-bd); padding:0 16px; display:flex; gap:2px; flex-wrap:wrap; box-shadow:var(--insp-sh); }
+.insp-nav button { padding:7px 11px; color:var(--insp-txt); font-size:12px; background:transparent; border:0; border-bottom:2px solid transparent; border-radius:0; min-height:0; cursor:pointer; font-weight:500; }
+.insp-nav button:hover, .insp-nav button.active { color:var(--insp-pri); border-bottom-color:var(--insp-pri); background:#eff6ff; }
+.insp-body { padding:14px 18px 28px; max-width:1320px; margin:0 auto; }
+.insp-sec { margin-bottom:18px; scroll-margin-top:44px; }
+.insp-sec h3 { font-size:14px; margin:10px 0 7px; padding-bottom:4px; color:var(--insp-pri-d); border-bottom:2px solid var(--insp-pri); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.insp-sec h4 { font-size:12.5px; margin:9px 0 5px; color:var(--insp-pri-d); font-weight:700; }
+.insp-sec h5 { font-size:12px; margin:7px 0 4px; color:var(--insp-txt); font-weight:600; }
+.insp-mu { color:var(--insp-mu); font-weight:normal; font-size:11px; }
+.insp-sub { background:#eef2ff; border:1px solid #c7d2fe; border-left:3px solid var(--insp-pri); border-radius:var(--insp-r); padding:8px 12px; margin:6px 0; color:#1e293b; }
+.insp-warn { background:#fffbeb; border:1px solid #fde68a; border-left:3px solid var(--insp-yl); border-radius:var(--insp-r); padding:8px 12px; margin:6px 0; color:#92400e; }
+.insp-alert { background:#fef2f2; border:1px solid #fecaca; border-left:3px solid var(--insp-rd); border-radius:var(--insp-r); padding:8px 12px; margin:6px 0; color:#991b1b; }
+.insp-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:6px; }
+.insp-grid.sm { grid-template-columns:repeat(auto-fill,minmax(152px,1fr)); }
+.insp-grid.bios-grid { grid-template-columns:repeat(auto-fill,minmax(225px,1fr)); }
+.insp-card { background:var(--insp-card); border:1px solid var(--insp-bd); border-radius:var(--insp-r); padding:6px 9px; box-shadow:var(--insp-sh); min-width:0; }
+.insp-card.key-card { border-color:#bfdbfe; background:#f8fbff; }
+.insp-card.diff-card { border-color:#f59e0b; background:#fffbeb; box-shadow:0 0 0 1px #fde68a; }
+.insp-cl { font-size:10.5px; color:var(--insp-mu); margin-bottom:2px; word-break:break-all; display:flex; justify-content:space-between; gap:4px; align-items:baseline; }
+.insp-zh { font-size:11.5px; color:#1e3a8a; font-weight:600; margin-bottom:1px; }
+.insp-cv { font-size:12px; font-weight:600; word-break:break-all; color:var(--insp-txt); display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+.insp-scroll { overflow-x:auto; margin-bottom:7px; border-radius:var(--insp-r); box-shadow:var(--insp-sh); border:1px solid var(--insp-bd); background:var(--insp-card); }
+table.insp-dt { width:100%; border-collapse:collapse; font-size:11.5px; background:var(--insp-card); }
+table.insp-dt th { position:static; background:#eef2ff; padding:6px 8px; text-align:left; font-weight:600; border-bottom:1px solid var(--insp-bd); border-right:0; white-space:nowrap; color:var(--insp-pri-d); height:auto; }
+table.insp-dt td { padding:5px 8px; border-bottom:1px solid var(--insp-bd); border-right:0; white-space:nowrap; color:var(--insp-txt); height:auto; max-width:none; }
+table.insp-dt td.wrap { white-space:normal; min-width:180px; max-width:420px; }
+table.insp-dt tr:last-child td { border-bottom:0; }
+table.insp-dt tbody tr:hover td { background:#f1f5f9; }
+table.insp-dt tr.diff-row td { background:#fffbeb; }
+.insp-report code { font:11px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; background:#f3f4f6; padding:1px 4px; border-radius:3px; color:#111827; }
+.bdg { display:inline-block; padding:1px 7px; border-radius:9px; font-size:10.5px; font-weight:600; line-height:1.4; white-space:nowrap; }
+.bdg-gn { background:#dcfce7; color:var(--insp-gn); }
+.bdg-rd { background:#fee2e2; color:var(--insp-rd); }
+.bdg-yl { background:#fef3c7; color:var(--insp-yl); }
+.bdg-bl { background:#dbeafe; color:var(--insp-pri-d); }
+.bdg-gy { background:#f3f4f6; color:#4b5563; }
+.bios-bar { background:#fff; border:1px solid var(--insp-bd); border-radius:var(--insp-r); padding:8px 10px; margin-bottom:8px; display:flex; flex-direction:column; gap:7px; box-shadow:var(--insp-sh); }
+.bios-bar-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.bios-bar input[type=search], .bios-bar input[type=text] { min-width:210px; padding:4px 8px; font-size:12px; }
+.bios-bar select { padding:3px 7px; font-size:12px; }
+.bios-bar label { margin:0; display:inline-flex; align-items:center; gap:4px; font-size:12px; cursor:pointer; }
+.bios-cats { display:flex; gap:4px; flex-wrap:wrap; }
+.bios-cats button { font-size:11.5px; padding:2px 8px; min-height:23px; border-radius:11px; border:1px solid #d1d5db; background:#f9fafb; }
+.bios-cats button.active { background:#2563eb; color:#fff; border-color:#2563eb; }
+#hwBody.insp-body .tablewrap { max-height:none; }

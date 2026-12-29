@@ -3,8 +3,14 @@ import ssl, urllib.parse
 import json, os, subprocess, socket, time, urllib.request, traceback, re, tempfile, threading
 from pathlib import Path
 
+try:
+    from agent import profiles as hw_profiles
+except ImportError:
+    import profiles as hw_profiles
+
 os.environ["LC_ALL"] = "C"
 CFG = {}
+AGENT_VERSION = "0.19.6"
 
 
 def run(args, timeout=20):
@@ -45,7 +51,7 @@ def extended():
         return p.resolve().name if p.is_symlink() else ""
 
     data = {
-        "agent_version": "0.19.0",
+        "agent_version": AGENT_VERSION,
         "release": os.uname().release,
         "pci_devices": [],
         "modules": [],
@@ -101,6 +107,7 @@ def extended():
         )
     for name, cmd in {
         "processor": ["dmidecode", "-t", "4"],
+        "cache": ["dmidecode", "-t", "7"],
         "arrays": ["dmidecode", "-t", "16"],
         "power": ["dmidecode", "-t", "39"],
         "fru": ["ipmitool", "fru", "print"],
@@ -155,29 +162,7 @@ def bounded(result):
 
 
 def setup_values(text):
-    values, name = {}, ""
-    for line in text.splitlines():
-        match = re.match(r"\s*Setup Question\s*=\s*(.*)", line, re.I)
-        if match:
-            name = match[1].strip()[:160]
-            if re.search("password|secret|key|token|credential|passphrase|pwd|chap|community|cert", name, re.I):
-                name = ""
-            continue
-        if not name:
-            continue
-        choice = re.match(r"\s*(?:Options\s*=\s*)?\*\s*(?:\[[^]]+\])?\s*([^/]+)", line)
-        scalar = re.match(r"\s*Value\s*=\s*([^/]+)", line, re.I)
-        if choice or scalar:
-            label = name
-            index = 1
-            while label in values:
-                index += 1
-                label = f"{name} ({index})"
-            values[label] = (choice or scalar)[1].strip()[:200]
-            name = ""
-            if len(values) >= 4096:
-                break
-    return values
+    return hw_profiles.parse_scelnx_nvram(text)["values"]
 
 
 def firmware_settings(root=Path("/sys/class/firmware-attributes")):
@@ -185,7 +170,7 @@ def firmware_settings(root=Path("/sys/class/firmware-attributes")):
     for p in sorted(root.glob("*/attributes/*")):
         if not (p/"current_value").is_file(): continue
         label=read(p/"display_name") or p.name
-        if re.search("password|secret|key|token|credential|passphrase|pwd|chap|community|cert",p.name+" "+label,re.I):
+        if hw_profiles.SENSITIVE_RE.search(p.name+" "+label):
             continue
         def attr(key):
             try: return read(p/key)[:256]
@@ -213,34 +198,32 @@ def os_settings():
     return rows
 
 VENDOR_RESULT={}
-SCELNX = Path("/usr/sbin/SCELNX_64")
-BIOS_LOCK = threading.Lock()
+DEFAULT_SCELNX = Path("/usr/sbin/SCELNX_64")
+SCELNX = DEFAULT_SCELNX
+BIOS_LOCK = hw_profiles.BIOS_LOCK
 
 
-def export_setup(tool, result):
-    with BIOS_LOCK, tempfile.TemporaryDirectory() as folder:
-        file = Path(folder)/"setup.txt"
-        proc = subprocess.run([str(tool),"/o","/s",str(file)], cwd=folder,timeout=45,
-            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        result["rc"]=proc.returncode
-        if proc.returncode or not file.is_file() or file.is_symlink() or file.stat().st_size>32*1024**2:
-            raise ValueError("SCELNX 导出失败，检查驱动与平台支持，rc="+str(proc.returncode))
-        data=file.read_bytes()
-        encoding="utf-16" if data[:2] in (b"\xff\xfe",b"\xfe\xff") else "utf-8-sig"
-        result["values"]=setup_values(data.decode(encoding,errors="replace"))
-        if not result["values"]:
-            raise ValueError("未解析到 Setup 参数")
-        result["status"]="SCELNX 已解析 %d 项"%len(result["values"])
+def export_setup(tool, result, key_lookup=None):
+    exported = hw_profiles.export_scelnx_tool(tool, key_lookup)
+    result.update(exported)
 
 
-def bundled_bios():
+def bundled_bios(collector=None):
     import hashlib
-    result={"vendor_time":time.time(),"values":{},"source":"pxe-scelnx"}
+    tool = (
+        collector.resolve_scelnx_binary()
+        if collector and SCELNX == DEFAULT_SCELNX
+        else SCELNX
+    )
+    source = f"pxe-scelnx ({collector.display_name})" if collector else "pxe-scelnx"
+    result={"vendor_time":time.time(),"values":{},"items":[],"source":source}
+    if collector:
+        result["profile_id"] = collector.profile_id
     try:
-        if os.uname().machine != 'x86_64' or not SCELNX.is_file():
+        if os.uname().machine != 'x86_64' or not tool.is_file():
             raise ValueError("当前架构或镜像未提供 SCELNX")
-        result["vendor_sha256"]=hashlib.sha256(SCELNX.read_bytes()).hexdigest()
-        export_setup(SCELNX,result)
+        result["vendor_sha256"]=hashlib.sha256(tool.read_bytes()).hexdigest()
+        export_setup(tool,result,collector.key_lookup() if collector else None)
     except Exception as e:
         result["status"]=str(e)[:240]
     return result
@@ -289,8 +272,20 @@ def nic_details(root=Path('/sys/bus/pci/devices')):
 
 def vendor_scan(spec):
     import hashlib
-    result={"vendor_time":time.time(),"vendor_sha256":spec["sha256"],"values":{}}
+    result={"vendor_time":time.time(),"vendor_sha256":spec["sha256"],"values":{},"items":[]}
     try:
+        pid = spec.get("profile_id", "")
+        if pid and pid not in hw_profiles.PROFILE_MAP:
+            raise ValueError("当前机型不在后端 BIOS 抓取支持范围内")
+        collector = hw_profiles.PROFILE_MAP[pid]() if pid else None
+        if collector is None and Path("/sys/class/dmi/id/product_name").exists():
+            collector = hw_profiles.match_collector(
+                read("/sys/class/dmi/id/sys_vendor"),
+                read("/sys/class/dmi/id/product_name"),
+                read("/sys/class/dmi/id/board_name"),
+            )
+            if not collector:
+                raise ValueError("当前机型不在后端 BIOS 抓取支持范围内；目前仅支持：" + hw_profiles.supported_names_text())
         if spec["boot"]!=read("/proc/sys/kernel/random/boot_id"):
             raise ValueError("设备已重启，请重新选择")
         cpu=os.uname().machine
@@ -308,13 +303,13 @@ def vendor_scan(spec):
             tool=Path(folder)/"SCELNX"
             tool.write_bytes(binary)
             tool.chmod(0o700)
-            result["source"]="文件库"
-            export_setup(tool,result)
+            result["source"]=f"文件库 ({collector.display_name})" if collector else "文件库"
+            export_setup(tool,result,collector.key_lookup() if collector else None)
     except Exception as e:
         result["status"]=str(e)[:240] if type(e) is ValueError else "采集失败 · "+type(e).__name__
     return result
 
-def local_bios():
+def local_bios(collector=None):
     info={"mode":"UEFI" if Path("/sys/firmware/efi").exists() else "Legacy / EFI 不可见",
           "status":"未手动采集 · 可从文件库下发兼容工具", "timestamp":time.time()}
     for key,fn in (("runtime",os_settings),("attributes",firmware_settings)):
@@ -326,28 +321,14 @@ def local_bios():
         else: info["efi_error"]="efibootmgr rc="+str(result["rc"])
     global VENDOR_RESULT
     if not VENDOR_RESULT:
-        auto=bundled_bios()
+        auto=bundled_bios(collector)
         if not VENDOR_RESULT:
             VENDOR_RESULT=auto
     info.update(VENDOR_RESULT)
     return info
 
 
-def collect():
-    dmi = "/sys/class/dmi/id/"
-    net = []
-    for p in Path("/sys/class/net").glob("*"):
-        if p.name == "lo":
-            continue
-        net.append(
-            {
-                "name": p.name,
-                "mac": read(p / "address"),
-                "state": read(p / "operstate"),
-                "speed": read(p / "speed"),
-                "driver_firmware": run(["ethtool", "-i", p.name]),
-            }
-        )
+def _basic_disks():
     disks = parsed(
         [
             "lsblk",
@@ -368,6 +349,67 @@ def collect():
                 "-o",
                 "NAME,PATH,SIZE,TYPE,MODEL,SERIAL,REV,TRAN,WWN,HCTL,ROTA",
             ]
+        )
+    return disks
+
+
+def collect():
+    dmi = "/sys/class/dmi/id/"
+    vendor = read(dmi + "sys_vendor")
+    model = read(dmi + "product_name")
+    board_name = read(dmi + "board_name")
+    collector = hw_profiles.match_collector(vendor, model, board_name)
+    disks = _basic_disks()
+
+    # Model-scoped backend policy: only run deep hardware & BIOS collection
+    # on adapted server profiles (currently Suma R6240H0 & Sugon H620-G30).
+    if collector is None:
+        basic_net = [
+            {
+                "name": p.name,
+                "mac": read(p / "address"),
+                "state": read(p / "operstate"),
+                "speed": read(p / "speed"),
+            }
+            for p in Path("/sys/class/net").glob("*")
+            if p.name != "lo"
+        ]
+        label = " ".join(x for x in (vendor, model) if x) or "未识别机型"
+        return {
+            "agent_version": AGENT_VERSION,
+            "release": os.uname().release,
+            "serial": read(dmi + "product_serial"),
+            "uuid": read(dmi + "product_uuid"),
+            "board_serial": read(dmi + "board_serial"),
+            "hostname": socket.gethostname(),
+            "image": read("/etc/pxe-image-version"),
+            "arch": os.uname().machine,
+            "model": model,
+            "vendor": vendor,
+            "bios_version": read(dmi + "bios_version"),
+            "boot_id": read("/proc/sys/kernel/random/boot_id"),
+            "ssh_host_key": read("/etc/ssh/ssh_host_ed25519_key.pub"),
+            "network": basic_net,
+            "addresses": parsed(["ip", "-j", "address"]),
+            "disks": disks,
+            "profile_id": "",
+            "profile_name": "",
+            "inspection_supported": False,
+            "inspection_notice": f"当前机型（{label}）暂未启用专项硬件抓取；后端目前仅针对 {hw_profiles.supported_names_text()} 采集",
+        }
+
+    net = []
+    for p in Path("/sys/class/net").glob("*"):
+        if p.name == "lo":
+            continue
+        net.append(
+            {
+                "name": p.name,
+                "mac": read(p / "address"),
+                "state": read(p / "operstate"),
+                "speed": read(p / "speed"),
+                "driver_firmware": run(["ethtool", "-i", p.name]),
+            }
         )
     smart = {}
     for d in disks.get("blockdevices", []):
@@ -404,27 +446,42 @@ def collect():
                 [tool, "/call/eall/sall", "show", "all", "J"], 90
             )
             raid[tool + "_virtual"] = run([tool, "/call/vall", "show", "all", "J"], 90)
-    bios = local_bios()
+    bios = local_bios(collector)
     try:
         nic_vendor=nic_details()
     except Exception as e:
         nic_vendor=[dict(tool="PCI",status=str(e)[:200])]
+    ext = extended()
+    cpu_res = run(["lscpu"])
+    bmc_res = run(["ipmitool", "mc", "info"])
+    ipmi_extra = collector.collect_ipmi_oob(run, mc_info=bmc_res, fru_info=ext.get("fru"))
+    cpu_sockets = hw_profiles.parse_cpu_sockets(
+        (ext.get("processor") or {}).get("text", ""),
+        cpu_res.get("text", ""),
+        (ext.get("cache") or {}).get("text", ""),
+        read("/proc/cpuinfo"),
+    )
     return {
-        **extended(),
+        **ext,
+        **ipmi_extra,
+        "cpu_sockets": cpu_sockets,
+        "profile_id": collector.profile_id,
+        "profile_name": collector.display_name,
+        "inspection_supported": True,
         "serial": read(dmi + "product_serial"),
         "uuid": read(dmi + "product_uuid"),
         "board_serial": read(dmi + "board_serial"),
         "hostname": socket.gethostname(),
         "image": read("/etc/pxe-image-version"),
         "arch": os.uname().machine,
-        "model": read(dmi + "product_name"),
-        "vendor": read(dmi + "sys_vendor"),
+        "model": model,
+        "vendor": vendor,
         "bios_version": read(dmi + "bios_version"),
         "bios_params": {},
         "local_bios": bios,
         "boot_id": read("/proc/sys/kernel/random/boot_id"),
         "ssh_host_key": read("/etc/ssh/ssh_host_ed25519_key.pub"),
-        "cpu": run(["lscpu"]),
+        "cpu": cpu_res,
         "memory": run(["dmidecode", "-t", "17"]),
         "dmi": run(["dmidecode", "-t", "0", "-t", "1", "-t", "2"]),
         "pci": run(["lspci", "-nnk"]),
@@ -435,7 +492,7 @@ def collect():
         "smart": smart,
         "nvme": parsed(["nvme", "list", "-o", "json"]),
         "raid": raid,
-        "bmc": run(["ipmitool", "mc", "info"]),
+        "bmc": bmc_res,
     }
 
 
@@ -467,16 +524,23 @@ def main():
     CFG.update(json.loads(Path("/etc/pxe-agent.json").read_text()))
     dmi = "/sys/class/dmi/id/"
     CFG["url"] = "https://" + urllib.parse.urlsplit(CFG["url"]).hostname + ":8088"
+    init_vendor = read(dmi + "sys_vendor")
+    init_model = read(dmi + "product_name")
+    init_col = hw_profiles.match_collector(init_vendor, init_model, read(dmi + "board_name"))
     inventory = {
         "ssh_host_key": read("/etc/ssh/ssh_host_ed25519_key.pub"),
-        "agent_version": "0.19.0",
+        "agent_version": AGENT_VERSION,
         "serial": read(dmi + "product_serial"),
         "uuid": read(dmi + "product_uuid"),
         "boot_id": read("/proc/sys/kernel/random/boot_id"),
         "hostname": socket.gethostname(),
         "arch": os.uname().machine,
         "image": read("/etc/pxe-image-version"),
-        "model": read(dmi + "product_name"),
+        "vendor": init_vendor,
+        "model": init_model,
+        "profile_id": init_col.profile_id if init_col else "",
+        "profile_name": init_col.display_name if init_col else "",
+        "inspection_supported": bool(init_col),
         "heartbeat_interval": 3,
     }
     sent = None

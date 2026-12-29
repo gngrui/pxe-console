@@ -84,6 +84,7 @@ Type=ether
 DHCP=ipv4
 NET
 cp "$BASE/agent/agent.py" config/includes.chroot/usr/local/sbin/pxe-agent
+cp "$BASE/agent/profiles.py" config/includes.chroot/usr/local/sbin/
 cp "$BASE/agent/fleet_disk.py" config/includes.chroot/usr/local/sbin/
 cp "$BASE/agent/redfish.py" config/includes.chroot/usr/local/sbin/
 cp /etc/pxe-console/fleet.crt config/includes.chroot/etc/pxe-fleet.crt
@@ -170,6 +171,7 @@ if grep -Eq '^storcli(64)?$' local-packages.txt; then grep -Eq '/usr/local/bin/(
 if grep -qx storcli2 local-packages.txt; then grep -q '/usr/local/bin/storcli2$' image-files.txt; fi
 grep -q '/usr/bin/python3$' image-files.txt
 grep -q '/usr/local/sbin/pxe-agent$' image-files.txt
+grep -q '/usr/local/sbin/profiles.py$' image-files.txt
     grep -q '/usr/local/sbin/redfish.py$' image-files.txt
     grep -q '/etc/pxe-fleet.crt$' image-files.txt
 (cd "$STAGE"; sha256sum vmlinuz initrd.img filesystem.squashfs > SHA256SUMS)

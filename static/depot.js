@@ -155,12 +155,21 @@ async function library(){
      break
     }
     case "打开":return navigateDir(p);
-    case "采集 BIOS":
-      modal('<h2>带内 BIOS 采集</h2><p>'+esc(p)+'</p><p>以 root 临时执行厂商程序 /o /s 导出。请确认工具来源及机型兼容性。仅选一台。</p><div class="choices">'+targetList()+'</div><button id="save">执行一次</button>');
+    case "采集 BIOS":{
+      const biosTargets = state.devices
+        .filter((d) => online(d) && (typeof detectDeviceProfile !== "function" || detectDeviceProfile(obj(d.inventory))))
+        .map((d) => {
+          const p = typeof detectDeviceProfile === "function" ? detectDeviceProfile(obj(d.inventory)) : null;
+          return `<label><input type="checkbox" name="transferTarget" value="${esc(d.id)}" ${selected.has(d.id) ? "checked" : ""}> ${esc(
+            d.ip + " · " + d.serial + (p ? " (" + p.name + ")" : "")
+          )}</label>`;
+        })
+        .join("") || "暂无在线的中科可控 R6240H0 或曙光 H620-G30 设备";
+      modal('<h2>带内 BIOS 采集（仅限已适配机型）</h2><p>'+esc(p)+'</p><p>以 root 临时执行 SCELNX /o /s 导出。当前后端仅支持 <b>中科可控 R6240H0</b> 与 <b>曙光 H620-G30</b>，每次仅选一台。</p><div class="choices">'+biosTargets+'</div><button id="save" class="primary">执行一次</button>');
       $("save").onclick=safe(async()=>{
         const devices=[...document.querySelectorAll('[name=transferTarget]:checked')].map(e=>e.value);
         await api("dispatch",{devices,biosFile:p});$("modal").close();await refresh();gotoPage("jobs")
-      });return;
+      });return;}
     case "发送":return transferDialog(p);
     case "下载":case "预览":case "转为脚本":{
      const convert=btn.textContent==="转为脚本";

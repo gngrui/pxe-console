@@ -30,9 +30,11 @@ with tempfile.TemporaryDirectory() as tmp:
     depot.seed(root)
     path='tools/BIOS/SCELNX_64'
     (root/'repository'/path).write_bytes(x)
-    inv=dict(agent_version='0.17.2',boot_id='test',arch='x86_64')
+    inv=dict(agent_version='0.17.2',boot_id='test',arch='x86_64',vendor='Sugon',model='H620-G30')
     spec=depot.bios_step(root,path,inv)['bios']
+    assert spec['profile_id']=='sugon-h620-g30'
     reject(lambda:depot.bios_step(root,path,dict(inv,arch="aarch64")))
+    reject(lambda:depot.bios_step(root,path,dict(inv,vendor="Other",model="Generic-1U")))
     agent.CFG.update(url='https://localhost',token='fake')
     def fake(cmd,**kw):
         Path(cmd[-1]).write_text("Setup Question = SMT\nOptions = *[01]Enabled\nSetup Question = Password\nValue = secret")

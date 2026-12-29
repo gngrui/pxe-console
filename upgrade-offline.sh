@@ -33,13 +33,13 @@ with sqlite3.connect(sys.argv[1]) as src, sqlite3.connect(sys.argv[2]) as dest:
     src.backup(dest)
 PY
 bash ./install-vendor-packages.sh "$PWD" "$dst"
-install -m644 compiler.py image_support.py kworker.py kernel-live.sh depot.py imaging.py terminal.py validate_storcli.py fleet_ops.py server.py kernel.py catalog.py base-packages.txt "$dst/"
+install -m644 bios_baseline.py compiler.py image_support.py kworker.py kernel-live.sh depot.py imaging.py terminal.py validate_storcli.py fleet_ops.py server.py kernel.py catalog.py base-packages.txt "$dst/"
 install -m755 install-vendor-packages.sh build-image.sh "$dst/"
-install -m644 agent/{archive_ops.py,transfer.py,fleet_disk.py,agent.py,pxe-agent.service,stream.c,stream.sh,stream_bench.sh} "$dst/agent/"
+install -m644 agent/{profiles.py,archive_ops.py,transfer.py,fleet_disk.py,agent.py,pxe-agent.service,stream.c,stream.sh,stream_bench.sh} "$dst/agent/"
 install -m644 agent/{redfish,suma_task}.py "$dst/agent/"
-install -m644 static/{editor.js,compile.js,imaging.js,depot.js,index.html,app.js,fleet.js,hardware.js,console.js,extensions.js,style.css} "$dst/static/"
+install -m644 static/{inspection.js,editor.js,compile.js,imaging.js,depot.js,index.html,app.js,fleet.js,hardware.js,console.js,extensions.js,style.css} "$dst/static/"
 systemctl start pxe-console
 sleep 3
 systemctl is-active --quiet pxe-console
 trap - ERR
-echo '0.19.5 installed. Refresh browser. No client tasks dispatched.'
+echo '0.19.6 installed. Refresh browser. No client tasks dispatched.'
