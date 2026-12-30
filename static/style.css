@@ -1023,3 +1023,11 @@ table.insp-dt tr.diff-row td { background:#fffbeb; }
 .bios-cats button { font-size:11.5px; padding:2px 8px; min-height:23px; border-radius:11px; border:1px solid #d1d5db; background:#f9fafb; }
 .bios-cats button.active { background:#2563eb; color:#fff; border-color:#2563eb; }
 #hwBody.insp-body .tablewrap { max-height:none; }
+@media print {
+  .insp-nav, .insp-actions, .bios-bar, .no-print, .insp-pxe-ip { display:none !important; }
+  .insp-body { max-width:none; padding:8px 4px; }
+  .insp-scroll { overflow:visible !important; box-shadow:none; }
+  table.insp-dt { font-size:10.5px; }
+  table.insp-dt th, table.insp-dt td { white-space:normal; word-break:break-word; padding:4px 6px; }
+  .insp-card, table.insp-dt tr { break-inside:avoid; }
+}

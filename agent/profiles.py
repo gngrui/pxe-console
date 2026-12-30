@@ -11,6 +11,7 @@ in COLLECTORS.
 
 from pathlib import Path
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -1032,6 +1033,634 @@ class BaseModelCollector:
                 "sel": sel,
             }
         }
+
+    def collect_raid_props(self, run_fn, raid_raw):
+        """Query extra RAID controller configuration properties (BootDrive, FDO, JBOD, ForeignAutoImport, Personality)."""
+        props = {}
+        if not isinstance(raid_raw, dict):
+            return {"raid_props": props}
+        for tool in ("storcli64", "storcli", "storcli2", "perccli64", "perccli"):
+            base_reply = raid_raw.get(tool)
+            if not base_reply:
+                continue
+            try:
+                parsed = json.loads(_cmd_text(base_reply))
+            except Exception:
+                continue
+            has_ctrl = any(
+                (c.get("Command Status") or {}).get("Status") == "Success"
+                and (
+                    (c.get("Command Status") or {}).get("Controller") is not None
+                    or ((c.get("Response Data") or {}).get("Basics") or {}).get("Controller") is not None
+                )
+                for c in (parsed.get("Controllers") or [])
+                if isinstance(c, dict)
+            )
+            if not has_ctrl:
+                continue
+            t_props = {}
+            for key, subcmd in (
+                ("bootdrive", ["show", "bootdrive", "J"]),
+                ("fdo", ["show", "deviceorderbyfirmware", "J"]),
+                ("jbod", ["show", "jbod", "J"]),
+                ("foreignautoimport", ["show", "foreignautoimport", "J"]),
+                ("personality", ["show", "personality", "J"]),
+            ):
+                rep = run_fn([tool, "/call"] + subcmd, 15)
+                if key == "fdo":
+                    txt_low = _cmd_text(rep).lower()
+                    if rep.get("rc") != 0 and "un-supported" not in txt_low and "unsupported" not in txt_low:
+                        alt = run_fn([tool, "/call", "show", "fdo", "J"], 15)
+                        if alt.get("rc") == 0 or "ctrl_prop" in _cmd_text(alt).lower():
+                            rep = alt
+                t_props[key] = rep
+            t_props["fall"] = run_fn([tool, "/call/fall", "show", "J"], 15)
+            props[tool] = t_props
+        return {"raid_props": props}
+
+
+def _cmd_text(val):
+    if isinstance(val, dict):
+        return str(val.get("text") or val.get("stdout") or "")
+    return str(val or "")
+
+
+def decode_raid_cache_policy(cache_str="", read_pol="", write_pol="", io_pol=""):
+    """Decode MegaRAID VD Cache shorthand (e.g. RWBD, NRWTD, AWBC) and explicit VD properties."""
+    code = str(cache_str or "").strip()
+    up = code.upper()
+    rp = str(read_pol or "").strip()
+    wp = str(write_pol or "").strip()
+    iop = str(io_pol or "").strip()
+    if not rp and up:
+        if "NORA" in up or up.startswith("NR"):
+            rp = "NoReadAhead (NR)"
+        elif "ARA" in up or up.startswith("AR"):
+            rp = "AdaptiveReadAhead (ARA)"
+        elif up.startswith("R"):
+            rp = "ReadAhead (RA)"
+    if not wp and up:
+        if "AWB" in up or "FWB" in up:
+            wp = "AlwaysWriteBack (AWB)"
+        elif "WB" in up:
+            wp = "WriteBack (WB)"
+        elif "WT" in up:
+            wp = "WriteThrough (WT)"
+    if not iop and up:
+        if up.endswith("C"):
+            iop = "CachedIO (C)"
+        elif up.endswith("D"):
+            iop = "DirectIO (D)"
+    parts = [x for x in (rp, wp, iop) if x]
+    if code and parts:
+        summary = f"{code} ({' / '.join(parts)})"
+    elif code:
+        summary = code
+    elif parts:
+        summary = " / ".join(parts)
+    else:
+        summary = "—"
+    return {
+        "code": code or "—",
+        "read_policy": rp or "—",
+        "write_policy": wp or "—",
+        "io_policy": iop or "—",
+        "summary": summary,
+    }
+
+
+def _parse_storcli_prop_reply(reply, prop_kind):
+    """Extract {controller_id_str: value_str} from a `storcli /call show <prop> J` response."""
+    out = {}
+    txt = _cmd_text(reply).strip()
+    if not txt:
+        return out
+    try:
+        raw = json.loads(txt)
+    except Exception:
+        return out
+    for c in raw.get("Controllers") or []:
+        if not isinstance(c, dict):
+            continue
+        st = c.get("Command Status") or {}
+        rd = c.get("Response Data") or {}
+        cid = st.get("Controller")
+        if cid is None:
+            cid = (rd.get("Basics") or {}).get("Controller")
+        if cid is None:
+            continue
+        ckey = str(cid)
+        status_str = str(st.get("Status") or "")
+        desc = str(st.get("Description") or "").strip()
+        desc_low = desc.lower()
+
+        if prop_kind == "fall":
+            fcfg = rd.get("FOREIGN CONFIGURATION") or rd.get("Foreign Configuration")
+            if isinstance(fcfg, list) and fcfg:
+                out[ckey] = f"存在外部配置 ({len(fcfg)} 盘)"
+            elif status_str == "Success" or "no foreign" in desc_low or "0 foreign" in desc_low:
+                out[ckey] = "无"
+            continue
+
+        val = ""
+        cprops = rd.get("Controller Properties")
+        if isinstance(cprops, list):
+            vals = []
+            for item in cprops:
+                if not isinstance(item, dict):
+                    continue
+                v = item.get("Value")
+                if v is None:
+                    v = item.get("Status")
+                if v is not None and str(v).strip() != "":
+                    vals.append(str(v).strip())
+            if vals:
+                val = vals[0]
+        elif isinstance(cprops, dict):
+            for k, v in cprops.items():
+                if v is not None and str(v).strip() != "":
+                    val = str(v).strip()
+                    break
+
+        if not val and isinstance(rd, dict):
+            for k, v in rd.items():
+                if k == "Controller Properties":
+                    continue
+                if isinstance(v, (str, int, float)) and str(v).strip():
+                    val = str(v).strip()
+                    break
+                if isinstance(v, dict):
+                    for sk in ("Current Personality", "Boot Drive", "BootDrive", "Value", "Mode", "Status"):
+                        if v.get(sk) is not None and str(v.get(sk)).strip():
+                            val = str(v.get(sk)).strip()
+                            break
+                if isinstance(v, list) and v and isinstance(v[0], dict):
+                    first = v[0]
+                    for sk in ("Value", "Boot Drive", "VD", "PD", "Drive", "Current Personality"):
+                        if first.get(sk) is not None and str(first.get(sk)).strip():
+                            val = f"{sk}:{first[sk]}" if sk in ("VD", "PD") else str(first[sk]).strip()
+                            break
+
+        if not val:
+            if prop_kind == "bootdrive" and status_str == "Success" and (
+                "not set" in desc_low or "no boot" in desc_low or "none" in desc_low
+            ):
+                val = "未设置 (None)"
+            elif status_str == "Failure" and (
+                "un-supported" in desc_low or "unsupported" in desc_low or "not supported" in desc_low
+            ):
+                val = "不支持"
+
+        if val:
+            out[ckey] = val
+    return out
+
+
+def parse_raid_details(inv):
+    """Parse RAID controller firmware, configuration (BootDrive, FDO, JBOD, policies), VDs, and PDs."""
+    if not isinstance(inv, dict):
+        return {"controllers": [], "volumes": [], "physical_drives": []}
+    raid_raw = inv.get("raid") or {}
+    raid_props = inv.get("raid_props") or {}
+
+    prop_maps = {}
+    for tool, tdict in raid_props.items():
+        if not isinstance(tdict, dict):
+            continue
+        prop_maps[tool] = {
+            kind: _parse_storcli_prop_reply(rep, kind)
+            for kind, rep in tdict.items()
+        }
+
+    ctrls = {}
+    vds = {}
+    pds = {}
+
+    for key, res in raid_raw.items():
+        if key in ("ssacli", "arcconf"):
+            label = key + (" /c1" if key == "arcconf" else "")
+            slot = ""
+            flds = {}
+
+            def flush_legacy():
+                if not slot or not flds:
+                    return
+                dtype = flds.get("device type", "")
+                if dtype and not re.search(r"hard drive|disk|ssd", dtype, re.I):
+                    return
+                pos = flds.get("reported location") or slot
+                model = (flds.get("model") or "").strip()
+                fw = (
+                    flds.get("firmware revision")
+                    or flds.get("firmware")
+                    or flds.get("firmware version")
+                    or ""
+                ).strip()
+                sn = (flds.get("serial number") or "").strip()
+                pds[f"{label} {pos}"] = {
+                    "ctrl": label,
+                    "slot": pos,
+                    "model": re.sub(r"\s+", " ", model),
+                    "serial": sn,
+                    "firmware": fw,
+                    "protocol": (flds.get("interface type") or "").strip(),
+                    "media": (flds.get("media type") or "").strip(),
+                    "size": (flds.get("size") or flds.get("total size") or "").strip(),
+                    "state": (flds.get("status") or flds.get("state") or "").strip(),
+                }
+
+            for line in _cmd_text(res).splitlines():
+                m_ad = re.match(r"^\s*(.*Smart Array.*? in Slot \S+)", line, re.I)
+                m_st = re.match(r"^\s*(?:physicaldrive\s+|Device\s*#)(\S+)", line, re.I)
+                if m_ad or m_st or re.match(r"^\s*(?:logicaldrive|array\s+\S+|unassigned|Enclosure\s+\d+)", line, re.I):
+                    flush_legacy()
+                    flds = {}
+                    slot = m_st.group(1) if m_st else ""
+                    if m_ad:
+                        label = f"{key} {m_ad.group(1)}"
+                elif slot and ":" in line:
+                    k, v = line.split(":", 1)
+                    flds[k.strip().lower()] = v.strip()
+            flush_legacy()
+            continue
+
+        try:
+            raw = json.loads(_cmd_text(res))
+        except Exception:
+            continue
+        tool_base = key.split("_")[0]
+        t_pmap = prop_maps.get(tool_base) or {}
+
+        for c in raw.get("Controllers") or []:
+            if not isinstance(c, dict):
+                continue
+            st = c.get("Command Status") or {}
+            rd = c.get("Response Data") or {}
+            cid = st.get("Controller")
+            if cid is None:
+                cid = (rd.get("Basics") or {}).get("Controller")
+            if cid is None or st.get("Status") == "Failure":
+                continue
+            cid_str = str(cid)
+            short_ctrl = f"/c{cid_str}"
+            ctrl_key = f"{tool_base} {short_ctrl}"
+
+            if ctrl_key not in ctrls:
+                ctrls[ctrl_key] = {
+                    "key": ctrl_key,
+                    "ctrl": short_ctrl,
+                    "tool": tool_base,
+                    "model": "",
+                    "serial": "",
+                    "pci": "",
+                    "fw_package": "",
+                    "fw_version": "",
+                    "bios_version": "",
+                    "nvdata_version": "",
+                    "driver": "",
+                    "personality": "",
+                    "bootdrive": "",
+                    "fdo": "",
+                    "jbod": "",
+                    "foreign_auto_import": "",
+                    "foreign_state": "",
+                    "autoconfig": "",
+                    "default_write_policy": "",
+                    "default_read_policy": "",
+                    "default_strip_size": "",
+                    "cache_when_bbu_bad": "",
+                    "enable_bios": "",
+                    "stop_bios_on_error": "",
+                    "boot_pinned_cache": "",
+                    "auto_rebuild": "",
+                    "rebuild_rate": "",
+                    "bgi_rate": "",
+                    "patrol_read": "",
+                    "consistency_check": "",
+                    "coercion_mode": "",
+                    "direct_pd_mapping": "",
+                    "uncertified_drives": "",
+                    "secure_boot": "",
+                    "cachevault": "",
+                }
+            entry = ctrls[ctrl_key]
+
+            basics = rd.get("Basics") or {}
+            ver = rd.get("Version") or {}
+            status_blk = rd.get("Status") or {}
+            defaults = rd.get("Defaults") or {}
+            boot_blk = rd.get("Boot") or {}
+            policies = rd.get("Policies") or {}
+            sched = rd.get("Scheduled Tasks") or {}
+            autocfg = rd.get("AutoConfig Information") or {}
+            sec_boot = rd.get("Secure Boot") or {}
+            hwcfg = rd.get("HwCfg") or {}
+            cv_list = rd.get("Cachevault_Info") or []
+
+            def set_if(field, val):
+                s = str(val).strip() if val is not None else ""
+                if s and not entry.get(field):
+                    entry[field] = s
+
+            set_if("model", basics.get("Model"))
+            set_if("serial", basics.get("Serial Number"))
+            set_if("pci", basics.get("PCI Address"))
+            set_if("fw_package", ver.get("Firmware Package Build") or ver.get("FW Package Build"))
+            set_if("fw_version", ver.get("Firmware Version"))
+            set_if("bios_version", ver.get("Bios Version"))
+            set_if("nvdata_version", ver.get("NVDATA Version"))
+            drv = " ".join(x for x in (str(ver.get("Driver Name") or "").strip(), str(ver.get("Driver Version") or "").strip()) if x)
+            set_if("driver", drv)
+
+            set_if("personality", (t_pmap.get("personality") or {}).get(cid_str) or status_blk.get("Current Personality") or basics.get("Current Personality"))
+            set_if("bootdrive", (t_pmap.get("bootdrive") or {}).get(cid_str))
+            set_if("fdo", (t_pmap.get("fdo") or {}).get(cid_str))
+            set_if("jbod", (t_pmap.get("jbod") or {}).get(cid_str))
+            set_if("foreign_auto_import", (t_pmap.get("foreignautoimport") or {}).get(cid_str) or defaults.get("Auto Enhanced Import"))
+            set_if("foreign_state", (t_pmap.get("fall") or {}).get(cid_str))
+            set_if("autoconfig", autocfg.get("AutoConfig"))
+            set_if("default_write_policy", defaults.get("Write Policy"))
+            set_if("default_read_policy", defaults.get("Read Policy"))
+            set_if("default_strip_size", defaults.get("Strip Size"))
+            set_if("cache_when_bbu_bad", defaults.get("Cache When BBU Bad"))
+            set_if("enable_bios", boot_blk.get("Enable BIOS"))
+            set_if("stop_bios_on_error", boot_blk.get("Stop BIOS on Error"))
+            set_if("boot_pinned_cache", boot_blk.get("Allow Boot with Preserved Cache"))
+            set_if("auto_rebuild", policies.get("Auto Rebuild"))
+            for p_row in policies.get("Policies Table") or []:
+                if not isinstance(p_row, dict):
+                    continue
+                pname = str(p_row.get("Policy") or "").strip().lower()
+                pcur = str(p_row.get("Current") or "").strip()
+                if pname == "rebuild rate":
+                    set_if("rebuild_rate", pcur)
+                elif pname == "bgi rate":
+                    set_if("bgi_rate", pcur)
+            set_if("patrol_read", sched.get("Patrol Read Reoccurrence"))
+            set_if("consistency_check", sched.get("Consistency Check Reoccurrence"))
+            set_if("coercion_mode", policies.get("Drive Coercion Mode") or defaults.get("Coercion Mode"))
+            set_if("direct_pd_mapping", defaults.get("Direct PD Mapping"))
+            set_if("uncertified_drives", defaults.get("Un-Certified Hard Disk Drives"))
+            set_if("secure_boot", sec_boot.get("Secure Boot Enabled"))
+            if isinstance(cv_list, list) and cv_list and isinstance(cv_list[0], dict):
+                cv0 = cv_list[0]
+                cv_txt = " ".join(x for x in (str(cv0.get("Model") or "").strip(), f"({cv0.get('State')})" if cv0.get("State") else "") if x)
+                set_if("cachevault", cv_txt)
+            elif hwcfg.get("BBU"):
+                set_if("cachevault", f"BBU: {hwcfg.get('BBU')}")
+
+            # Physical & Virtual drive lists
+            lists = list(rd.items())
+            for path_k, info_v in list(rd.items()):
+                m_det = re.match(r"^Drive /c(\d+)(?:/e(\d+))?/s(\d+) - Detailed Information$", path_k, re.I)
+                if m_det and m_det.group(1) == cid_str and info_v:
+                    loc = f"{m_det.group(2) or ''}:{m_det.group(3)}"
+                    lists.append((re.sub(r" - Detailed Information$", "", path_k, flags=re.I), [{"EID:Slt": loc}]))
+
+            for lname, lval in lists:
+                if not isinstance(lval, list):
+                    continue
+                for disk in lval:
+                    if not isinstance(disk, dict):
+                        continue
+                    slot = disk.get("EID:Slt")
+                    group = disk.get("DG/VD")
+                    if slot is not None:
+                        pk = f"{ctrl_key} {slot}"
+                        old_p = pds.get(pk) or {}
+                        enc, _, slt = str(slot).partition(":")
+                        det = (
+                            rd.get(f"Drive /c{cid_str}/e{enc}/s{slt} - Detailed Information")
+                            or rd.get(f"{lname} - Detailed Information")
+                            or {}
+                        )
+                        merged = {}
+                        if isinstance(det, dict):
+                            for sub in det.values():
+                                if isinstance(sub, dict):
+                                    merged.update(sub)
+                        merged.update(disk)
+
+                        def pick_p(*klist):
+                            for kk in klist:
+                                vv = merged.get(kk)
+                                if vv is not None and str(vv).strip() != "":
+                                    return str(vv).strip()
+                            return ""
+
+                        model_s = re.sub(r"\s+", " ", pick_p("Model Number", "Model Number ", "Model") or old_p.get("model", ""))
+                        pds[pk] = {
+                            "ctrl": short_ctrl,
+                            "ctrl_key": ctrl_key,
+                            "slot": str(slot),
+                            "model": model_s,
+                            "serial": pick_p("SN", "Serial Number", "Serial number") or old_p.get("serial", ""),
+                            "firmware": pick_p("Firmware Revision", "Firmware Version", "FW Rev", "Firmware revision") or old_p.get("firmware", ""),
+                            "protocol": pick_p("Intf", "Interface", "Interface Type") or old_p.get("protocol", ""),
+                            "media": pick_p("Med", "Media Type", "Media") or old_p.get("media", ""),
+                            "size": pick_p("Size", "Raw size", "Raw Size", "Coerced size") or old_p.get("size", ""),
+                            "state": pick_p("State", "Drive State") or old_p.get("state", ""),
+                        }
+
+                    if group is not None:
+                        vd_num = str(group).split("/")[1] if "/" in str(group) else str(group)
+                        vk = f"{ctrl_key} {group}"
+                        old_v = vds.get(vk) or {}
+                        vprop = rd.get(f"VD{vd_num} Properties") or rd.get(f"VD {vd_num} Properties") or {}
+                        cache_raw = str(disk.get("Cache") or old_v.get("cache_code") or "").strip()
+                        pol = decode_raid_cache_policy(
+                            cache_raw,
+                            vprop.get("Current Read Policy") or vprop.get("Read Policy") or "",
+                            vprop.get("Current Write Policy") or vprop.get("Write Policy") or "",
+                            vprop.get("IO Policy") or vprop.get("Current Cache Policy") or "",
+                        )
+                        boot_vd = str(vprop.get("Boot VD") if vprop.get("Boot VD") is not None else old_v.get("boot_vd", "")).strip()
+                        if boot_vd.lower() in ("yes", "true", "on", "1") and not entry.get("bootdrive"):
+                            entry["bootdrive"] = f"VD:{vd_num}"
+                        vds[vk] = {
+                            "ctrl": short_ctrl,
+                            "ctrl_key": ctrl_key,
+                            "dg_vd": str(group),
+                            "vd_id": f"{short_ctrl}/v{vd_num}",
+                            "raid_level": str(disk.get("TYPE") or old_v.get("raid_level") or "—").strip(),
+                            "size": str(disk.get("Size") or old_v.get("size") or "—").strip(),
+                            "state": str(disk.get("State") or old_v.get("state") or "—").strip(),
+                            "cache_code": pol["code"],
+                            "read_policy": pol["read_policy"],
+                            "write_policy": pol["write_policy"],
+                            "io_policy": pol["io_policy"],
+                            "policy_summary": pol["summary"],
+                            "disk_cache": str(vprop.get("Disk Cache Policy") or old_v.get("disk_cache") or "—").strip(),
+                            "strip_size": str(vprop.get("Strip Size") or old_v.get("strip_size") or "—").strip(),
+                            "access": str(disk.get("Access") or vprop.get("Current Access Policy") or old_v.get("access") or "—").strip(),
+                            "boot_vd": boot_vd or "—",
+                        }
+
+    # Backfill Boot VD flag on VDs if controller bootdrive is VD:<n>
+    for vk, vitem in vds.items():
+        c_entry = ctrls.get(vitem["ctrl_key"])
+        if c_entry and c_entry.get("bootdrive") and vitem.get("boot_vd") in ("", "—"):
+            bd = c_entry["bootdrive"].upper().replace(" ", "")
+            vd_num = vitem["vd_id"].split("/v")[-1]
+            if bd in (f"VD:{vd_num}", f"VD{vd_num}", f"/C{c_entry['ctrl'][2:]}/V{vd_num}"):
+                vitem["boot_vd"] = "Yes"
+
+    return {
+        "controllers": list(ctrls.values()),
+        "volumes": list(vds.values()),
+        "physical_drives": list(pds.values()),
+    }
+
+
+def extract_disk_firmwares(inv, raid_parsed=None):
+    """Extract {disk_model: firmware_version} across RAID PDs and OS/NVMe SMART disks."""
+    if not isinstance(inv, dict):
+        return {}
+    raid_parsed = raid_parsed or parse_raid_details(inv)
+    by_model = {}
+    seen_sn = set()
+
+    def record(model_raw, fw_raw, sn_raw=""):
+        m = re.sub(r"\s+", " ", str(model_raw or "").strip())
+        fw = str(fw_raw or "").strip()
+        sn = str(sn_raw or "").strip()
+        if not m or m == "—" or not fw or fw == "—":
+            return
+        if re.search(r"virtual|qemu|vmware|ramdisk|loop", m, re.I):
+            return
+        if sn:
+            if sn in seen_sn:
+                return
+            seen_sn.add(sn)
+        by_model.setdefault(m, set()).add(fw)
+
+    for pd in raid_parsed.get("physical_drives") or []:
+        record(pd.get("model"), pd.get("firmware"), pd.get("serial"))
+
+    smart_map = inv.get("smart") if isinstance(inv.get("smart"), dict) else {}
+    for blk in (inv.get("disks") or {}).get("blockdevices") or []:
+        if not isinstance(blk, dict) or blk.get("type") != "disk":
+            continue
+        path = blk.get("path") or (f"/dev/{blk['name']}" if blk.get("name") else "")
+        sm = smart_map.get(path) if isinstance(smart_map.get(path), dict) else {}
+        model = blk.get("model") or sm.get("model_name") or ""
+        fw = sm.get("firmware_version") or blk.get("rev") or ""
+        sn = blk.get("serial") or sm.get("serial_number") or ""
+        record(model, fw, sn)
+
+    for nv in (inv.get("nvme") or {}).get("Devices") or []:
+        if isinstance(nv, dict):
+            record(nv.get("ModelNumber"), nv.get("Firmware"), nv.get("SerialNumber"))
+
+    out = {}
+    for m in sorted(by_model):
+        fws = sorted(by_model[m])
+        out[m] = fws[0] if len(fws) == 1 else f"{' / '.join(fws)} (混用)"
+    return out
+
+
+def extract_nic_firmwares(inv):
+    """Extract {nic_adapter_model: firmware_version} across bound netdevs and unbound PCIe NICs (e.g. wxtool)."""
+    if not isinstance(inv, dict):
+        return {}
+    pci_devs = {
+        str(p.get("bdf")): p
+        for p in (inv.get("pci_devices") or [])
+        if isinstance(p, dict) and p.get("bdf")
+    }
+    pci_lines = _cmd_text(inv.get("pci")).splitlines()
+
+    def lspci_desc(bdf):
+        if not bdf:
+            return ""
+        short = bdf[5:] if bdf.startswith("0000:") else bdf
+        for line in pci_lines:
+            if line.startswith(bdf + " ") or line.startswith(short + " "):
+                return line.split(": ", 1)[1].strip() if ": " in line else line.strip()
+        return ""
+
+    vendor_by_bdf = {}
+    for rec in inv.get("nic_vendor") or []:
+        if not isinstance(rec, dict) or not rec.get("pci"):
+            continue
+        fmap = {}
+        for pair in rec.get("fields") or []:
+            if isinstance(pair, (list, tuple)) and len(pair) >= 2:
+                fmap[str(pair[0]).strip().lower()] = str(pair[1]).strip()
+        vendor_by_bdf.setdefault(str(rec["pci"]), {}).update(fmap)
+
+    cards = {}
+
+    def register_bdf(bdf, driver="", ethtool_fw="", fallback_name=""):
+        bus_key = re.sub(r"\.[0-7]$", "", bdf) if bdf else f"net-{fallback_name}"
+        pci = pci_devs.get(bdf) or {}
+        vfields = vendor_by_bdf.get(bdf) or {}
+        desc = lspci_desc(bdf)
+        # Clean lspci description (strip revision suffix like "(rev 03)")
+        clean_desc = re.sub(r"\s*\(rev [0-9a-fA-F]+\)\s*$", "", desc).strip()
+        clean_desc = re.sub(r"^Ethernet controller:\s*", "", clean_desc, flags=re.I).strip()
+        model = (
+            vfields.get("part number")
+            or vfields.get("device type")
+            or clean_desc
+            or vfields.get("image_name")
+            or driver
+            or fallback_name
+        )
+        if driver and model and driver.lower() not in model.lower() and len(model) < 48:
+            model_label = f"{model} ({driver})"
+        else:
+            model_label = model
+        fw = (
+            vfields.get("fw version")
+            or vfields.get("firmware version")
+            or ethtool_fw
+            or ""
+        ).strip()
+        if bus_key not in cards:
+            cards[bus_key] = {"model": model_label, "fw": fw}
+        else:
+            if fw and not cards[bus_key]["fw"]:
+                cards[bus_key]["fw"] = fw
+            if model_label and not cards[bus_key]["model"]:
+                cards[bus_key]["model"] = model_label
+
+    covered_bdfs = set()
+    for n in inv.get("network") or []:
+        if not isinstance(n, dict):
+            continue
+        et = _kv_lines(_cmd_text(n.get("driver_firmware")))
+        bdf = (et.get("bus-info") or ((inv.get("links") or {}).get(n.get("name") or "") or {}).get("bus") or "").strip()
+        drv = (et.get("driver") or "").strip()
+        fw = (et.get("firmware-version") or "").strip()
+        if bdf:
+            covered_bdfs.add(bdf)
+        register_bdf(bdf, driver=drv, ethtool_fw=fw, fallback_name=n.get("name") or "")
+
+    for bdf, p in sorted(pci_devs.items()):
+        cls_str = str(p.get("class") or "").lower()
+        if bdf in covered_bdfs:
+            continue
+        if cls_str.startswith("0x02") or bdf in vendor_by_bdf:
+            register_bdf(bdf, driver=str(p.get("driver") or "").strip())
+
+    for bdf in sorted(vendor_by_bdf):
+        if bdf not in covered_bdfs and bdf not in pci_devs:
+            register_bdf(bdf)
+
+    by_model = {}
+    for c in cards.values():
+        m = re.sub(r"\s+", " ", str(c.get("model") or "").strip())
+        fw = str(c.get("fw") or "").strip()
+        if m and fw and fw != "—":
+            by_model.setdefault(m, set()).add(fw)
+
+    out = {}
+    for m in sorted(by_model):
+        fws = sorted(by_model[m])
+        out[m] = fws[0] if len(fws) == 1 else f"{' / '.join(fws)} (混用)"
+    return out
+
 
 
 class SumaR6240H0Collector(BaseModelCollector):

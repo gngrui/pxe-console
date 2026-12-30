@@ -456,6 +456,7 @@ def collect():
     bmc_res = run(["ipmitool", "mc", "info"])
     ipmi_extra = collector.collect_ipmi_oob(run, mc_info=bmc_res, fru_info=ext.get("fru"))
     mem_ecc = collector.collect_memory_ecc(run)
+    raid_extra = collector.collect_raid_props(run, raid)
     cpu_sockets = hw_profiles.parse_cpu_sockets(
         (ext.get("processor") or {}).get("text", ""),
         cpu_res.get("text", ""),
@@ -466,6 +467,7 @@ def collect():
         **ext,
         **ipmi_extra,
         **mem_ecc,
+        **raid_extra,
         "cpu_sockets": cpu_sockets,
         "profile_id": collector.profile_id,
         "profile_name": collector.display_name,
